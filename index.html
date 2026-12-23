@@ -5,10 +5,10 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; connect-src 'self'; style-src 'unsafe-inline'; img-src blob: data:">
 <link rel="icon" href="data:,">
-<title>Photo editor</title>
+<title>Photosbydan photo editor</title>
 <style>
 :root{--booth:#C6C9CB;--sheet:#F5F6F6;--ink:#1A1D20;--muted:#4A5156;--line:#5C646A;--marker:#FFD21F;--alert:#A3211B;
- --ring:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100' preserveAspectRatio='none'%3E%3Cpath d='M55 6C83 7 96 27 94 52S76 95 47 93 6 74 7 47 27 7 62 10' fill='none' stroke='%231A1D20' stroke-width='8' stroke-linecap='round' vector-effect='non-scaling-stroke'/%3E%3Cpath d='M55 6C83 7 96 27 94 52S76 95 47 93 6 74 7 47 27 7 62 10' fill='none' stroke='%23FFD21F' stroke-width='4' stroke-linecap='round' vector-effect='non-scaling-stroke'/%3E%3C/svg%3E")}
+ --ring:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100' preserveAspectRatio='none'%3E%3Cpath d='M55 6C83 7 96 27 94 52S76 95 47 93 6 74 7 47 27 7 62 10' fill='none' stroke='%231A1D20' stroke-width='8' stroke-linecap='round' vector-effect='non-scaling-stroke'/%3E%3Cpath d='M55 6C83 7 96 27 94 52S76 95 47 93 6 74 7 47 27 7 62 10' fill='none' stroke='%23FFD21F' stroke-width='4' stroke-linecap='round' vector-effect='non-scaling-stroke'/%3E%3C/svg%3E");--facering:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100' preserveAspectRatio='none'%3E%3Cpath d='M55 6C83 7 96 27 94 52S76 95 47 93 6 74 7 47 27 7 62 10' fill='none' stroke='%231A1D20' stroke-width='3.5' stroke-linecap='round' vector-effect='non-scaling-stroke'/%3E%3Cpath d='M55 6C83 7 96 27 94 52S76 95 47 93 6 74 7 47 27 7 62 10' fill='none' stroke='%23FFD21F' stroke-width='1.75' stroke-linecap='round' vector-effect='non-scaling-stroke'/%3E%3C/svg%3E")}
 *{box-sizing:border-box}
 [hidden]{display:none!important}
 html,body{margin:0;height:100%;overflow:hidden;background:var(--booth);color:var(--ink)}
@@ -22,6 +22,7 @@ button[aria-pressed=true]{background:var(--marker);border:2px solid var(--ink);f
 :focus-visible{outline:3px solid var(--ink);outline-offset:2px;box-shadow:0 0 0 2px var(--sheet)}
 #view:focus-visible,#cropbox:focus-visible{outline:3px solid var(--ink);box-shadow:0 0 0 6px var(--sheet)}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+#banner{margin:0;padding:5px 12px;background:var(--marker);border-bottom:2px solid var(--ink);text-align:center;font-size:1.5rem;line-height:1.2;font-weight:700;letter-spacing:-.01em}
 header{display:flex;gap:6px;padding:4px 8px;background:var(--sheet);border-bottom:1px solid var(--line);align-items:center;flex-wrap:wrap}
 header .gap{flex:1}
 #menuwrap,#menu{display:contents}
@@ -35,8 +36,8 @@ main{flex:1;min-height:0;display:flex}
 #wrap{position:relative;line-height:0;flex:none}
 #view{display:block;touch-action:none}
 #maskview,#rings{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
-.ring{position:absolute;background:var(--ring) center/100% 100% no-repeat}
-.ring b{position:absolute;left:50%;top:0;transform:translate(-50%,-60%);font:600 .875rem/1.2 system-ui;background:var(--marker);border:1.5px solid var(--ink);border-radius:9px;padding:0 .35em}
+.ring{position:absolute;background:var(--facering) center/100% 100% no-repeat}
+.ring b{position:absolute;left:50%;top:0;transform:translate(-50%,-85%);font:600 .875rem/1.2 system-ui;background:var(--marker);border:1.5px solid var(--ink);border-radius:9px;padding:0 .35em}
 #brush{position:absolute;border:2px solid #fff;box-shadow:0 0 0 1px #000a;border-radius:50%;pointer-events:none;transform:translate(-50%,-50%)}
 #cropbox{position:absolute;border:2px solid #fff;box-shadow:0 0 0 2000px #0009;cursor:move;touch-action:none}
 #cropbox i{position:absolute;width:44px;height:44px}
@@ -78,6 +79,7 @@ input[type=range]{flex:1;min-width:0;height:44px;margin:0;accent-color:var(--ink
 .phone,.row.phone{display:none}
 @media (max-width:599px),(max-width:860px) and (orientation:portrait){
  main{flex-direction:column}
+ #banner{font-size:1.25rem;padding:3px 8px}
  aside{width:auto;border-left:0;border-top:1px solid var(--line)}
  nav{order:2;padding:2px 4px calc(2px + env(safe-area-inset-bottom));border-top:1px solid var(--line)}
  #panels{flex:none;height:172px;padding:2px 6px}
@@ -102,6 +104,7 @@ input[type=range]{flex:1;min-width:0;height:44px;margin:0;accent-color:var(--ink
  .slider label{font-size:.875rem}
 }
 @media (max-height:500px) and (orientation:landscape){
+ #banner{font-size:1rem;padding:1px 8px}
  header{padding:2px 6px;gap:4px}
  aside{width:300px}
  .strip{grid-template-columns:repeat(3,1fr)}
@@ -110,6 +113,7 @@ input[type=range]{flex:1;min-width:0;height:44px;margin:0;accent-color:var(--ink
 </style>
 </head>
 <body>
+<h1 id="banner">Photosbydan</h1>
 <header>
  <button id="open">Open</button>
  <button id="undo" disabled>Undo</button>
@@ -528,7 +532,7 @@ function drawOverlay() {
   for (const i of chosen()) {
     const pts = OVAL.map(n => faces[i]?.pts[n]).filter(Boolean); if (!pts.length) continue;
     const xs = pts.map(([x, y]) => (t[0] * x + t[2] * y + t[4]) / view.width), ys = pts.map(([x, y]) => (t[1] * x + t[3] * y + t[5]) / view.height);
-    const l = Math.min(...xs), r = Math.max(...xs), top = Math.min(...ys), b = Math.max(...ys), gx = (r - l) * .12, gy = (b - top) * .1;
+    const l = Math.min(...xs), r = Math.max(...xs), top = Math.min(...ys), b = Math.max(...ys), gx = (r - l) * .18, gy = (b - top) * .16;
     const d = document.createElement('div'); d.className = 'ring';
     Object.assign(d.style, {left:(l - gx) * 100 + '%', top:(top - gy) * 100 + '%', width:(r - l + 2 * gx) * 100 + '%', height:(b - top + 2 * gy) * 100 + '%'});
     if (faces.length > 1) { const n = document.createElement('b'); n.textContent = i + 1; d.append(n); }

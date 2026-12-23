@@ -778,7 +778,7 @@ test('Load failure, Cancel and double-click messages are plain; brushes stay usa
   return out.join(' | ') + ' | Cancel worked';
 });
 
-test('Phone flow at 375×812: open → Face → Find → Auto → Save, photo at least 480 px tall', async () => {
+test('Phone flow at 375×812: open → Face → Find → Auto → Save, photo at least 448 px tall under the banner', async () => {
   frame.style.width = '375px'; frame.style.height = '812px';
   try {
     openTab('Filters'); await load(people(900, 1200, [[450,600,520]]), 'image/png', 'phone.png'); await sleep(200);
@@ -788,7 +788,7 @@ test('Phone flow at 375×812: open → Face → Find → Auto → Save, photo at
     let got; const orig = W.HTMLAnchorElement.prototype.click; W.HTMLAnchorElement.prototype.click = function () { got = this.download; };
     D.getElementById('save').click(); await until(() => got); W.HTMLAnchorElement.prototype.click = orig;
     const bar = D.getElementById('zoombar').getBoundingClientRect(), v = view().getBoundingClientRect();
-    assert(h >= 479.5 && h1 >= 479.5 && got === 'phone-edited.jpg' && v.bottom <= bar.top + 1, `photo ${h1}/${h}, ${got}`);
+    assert(h >= 448 && h1 >= 448 && got === 'phone-edited.jpg' && v.bottom <= bar.top + 1, `photo ${h1}/${h}, ${got}`);
     return `photo ${Math.round(v.width)}×${h.toFixed(0)} px; saved ${got}`;
   } finally { frame.style.width = frame.style.height = ''; }
 });
