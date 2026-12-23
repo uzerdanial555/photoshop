@@ -794,6 +794,19 @@ test('Home screen message: shows, installs, remembers Not now, fits a phone, sta
     return 'shown from the menu, above the photo; asked once per tap; quiet for 30 days after Not now';
   } finally { old === null ? localStorage.removeItem(KEY) : localStorage.setItem(KEY, old); frame.style.width = frame.style.height = ''; if (D.getElementById('menu').classList.contains('open')) D.getElementById('more').click(); }
 });
+test('Coffee link: right page, new tab, big enough to tap, clear of the title at every size', async () => {
+  const a = D.getElementById('coffee'), out = [];
+  assert(a.href === 'https://buymeacoffee.com/uzerdanial' && a.target === '_blank' && /noopener/.test(a.rel) && a.getAttribute('aria-label').startsWith('Buy me a coffee'), a.outerHTML);
+  try {
+    for (const [w, h] of [[320,700], [375,812], [600,400], [812,375], [1200,800]]) {
+      frame.style.width = w + 'px'; frame.style.height = h + 'px'; await sleep(60);
+      const r = a.getBoundingClientRect(), t = D.createRange(); t.selectNodeContents(D.getElementById('banner')); const b = t.getBoundingClientRect(), bar = D.getElementById('top').getBoundingClientRect();
+      assert(r.width >= 44 && r.height >= 24 && r.right <= w && r.left >= b.right + 4 && r.bottom <= bar.bottom && a.scrollWidth <= a.clientWidth + 1, `${w}x${h}: ${r.width}x${r.height}, title ends ${b.right}, link starts ${r.left}`);
+      out.push(`${w}: ${Math.round(r.width)}×${r.height.toFixed(0)}`);
+    }
+  } finally { frame.style.width = frame.style.height = ''; }
+  return out.join(', ');
+});
 test('App details: name, colours and icons are valid', async () => {
   const m = await (await fetch('../manifest.webmanifest')).json(), out = [];
   assert(m.display === 'standalone' && m.start_url === '/' && m.short_name.length <= 12, JSON.stringify(m));

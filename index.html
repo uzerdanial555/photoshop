@@ -27,6 +27,11 @@ button[aria-pressed=true]{background:var(--marker);border:2px solid var(--ink);f
 #view:focus-visible,#cropbox:focus-visible{outline:3px solid var(--ink);box-shadow:0 0 0 6px var(--sheet)}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 #banner{margin:0;padding:5px 12px;background:var(--marker);border-bottom:2px solid var(--ink);text-align:center;font-size:1.5rem;line-height:1.2;font-weight:700;letter-spacing:-.01em}
+#top{position:relative;flex:none}
+#coffee{position:absolute;right:0;top:0;bottom:2px;display:flex;align-items:center;justify-content:center;gap:5px;min-width:44px;padding:0 12px;color:var(--ink);font-size:.875rem;font-weight:600;text-decoration:none}
+#coffee:hover span{text-decoration:underline;text-underline-offset:3px}
+#coffee:focus-visible{outline-offset:-4px;box-shadow:none}
+#coffee svg{width:18px;height:18px;flex:none;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 header{display:flex;gap:6px;padding:4px 8px;background:var(--sheet);border-bottom:1px solid var(--line);align-items:center;flex-wrap:wrap}
 header .gap{flex:1}
 #menuwrap,#menu{display:contents}
@@ -87,6 +92,7 @@ input[type=range]{flex:1;min-width:0;height:44px;margin:0;accent-color:var(--ink
 @media (max-width:599px),(max-width:860px) and (orientation:portrait){
  main{flex-direction:column}
  #banner{font-size:1.25rem;padding:3px 8px}
+ #coffee{padding:0}#coffee span{display:none}
  aside{width:auto;border-left:0;border-top:1px solid var(--line)}
  nav{order:2;padding:2px 4px calc(2px + env(safe-area-inset-bottom));border-top:1px solid var(--line)}
  #panels{flex:none;height:172px;padding:2px 6px}
@@ -111,7 +117,7 @@ input[type=range]{flex:1;min-width:0;height:44px;margin:0;accent-color:var(--ink
  .slider label{font-size:.875rem}
 }
 @media (max-height:500px) and (orientation:landscape){
- #banner{font-size:1rem;padding:1px 8px}
+ #banner{font-size:1rem;padding:3px 8px}
  header{padding:2px 6px;gap:4px}
  aside{width:300px}
  .strip{grid-template-columns:repeat(3,1fr)}
@@ -120,7 +126,10 @@ input[type=range]{flex:1;min-width:0;height:44px;margin:0;accent-color:var(--ink
 </style>
 </head>
 <body>
-<h1 id="banner">PhotosbyDan</h1>
+<div id="top">
+ <h1 id="banner">PhotosbyDan</h1>
+ <a id="coffee" href="https://buymeacoffee.com/uzerdanial" target="_blank" rel="noopener noreferrer" aria-label="Buy me a coffee (opens in a new tab)" title="Buy me a coffee"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9h13v6a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5zM17 10.5h1.5a2.75 2.75 0 0 1 0 5.5H17M8 3v2.5M12.5 3v2.5"/></svg><span>Buy me a coffee</span></a>
+</div>
 <header>
  <button id="open">Open</button>
  <button id="undo" disabled>Undo</button>
