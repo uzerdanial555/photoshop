@@ -1,0 +1,879 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src blob: data:">
+<link rel="icon" href="data:,">
+<title>Photo editor</title>
+<style>
+:root{--bg:#131416;--panel:#1c1e21;--line:#34373c;--text:#f1efea;--dim:#b5b2ab;--accent:#f2b36b}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html,body{margin:0;height:100%;overflow:hidden;background:var(--bg);color:var(--text);font:15px/1.4 system-ui,-apple-system,sans-serif}
+body{display:flex;flex-direction:column;height:100dvh}
+button,select{min-height:44px;min-width:44px;padding:0 14px;border:1px solid var(--line);border-radius:10px;background:var(--panel);color:var(--text);font:inherit;cursor:pointer}
+button:hover:not(:disabled){border-color:#6a6e75}
+button:disabled{opacity:.4;cursor:default}
+button[aria-pressed=true],button[aria-selected=true]{background:var(--accent);border-color:var(--accent);color:#1b1206;font-weight:600}
+.primary{background:var(--accent);border-color:var(--accent);color:#1b1206;font-weight:600}
+:focus-visible{outline:3px solid #7cc4ff;outline-offset:2px}
+header{display:flex;flex-wrap:wrap;gap:6px;padding:8px;border-bottom:1px solid var(--line)}
+header .gap{flex:1}
+main{flex:1;min-height:0;display:flex}
+#stage{flex:1;min-width:0;min-height:0;position:relative;display:flex;flex-direction:column;touch-action:none}
+#viewport{flex:1;min-height:0;display:flex;align-items:center;justify-content:center;overflow:hidden}
+#zoombar{display:flex;justify-content:center;gap:6px;padding:4px}
+#stage.panning,#stage.panning *{cursor:grab!important}
+#wrap{position:relative;line-height:0;flex:none}
+#view{display:block;touch-action:none;box-shadow:0 8px 40px #0008}
+#brush{position:absolute;border:2px solid #fff;box-shadow:0 0 0 1px #000a;border-radius:50%;pointer-events:none;transform:translate(-50%,-50%)}
+#cropbox{position:absolute;border:2px solid #fff;box-shadow:0 0 0 2000px #0009;cursor:move;touch-action:none}
+#cropbox i{position:absolute;width:44px;height:44px}
+#cropbox i::after{content:"";position:absolute;inset:14px;background:#fff;border-radius:50%;box-shadow:0 0 0 1px #000}
+#empty{text-align:center;padding:20px;color:var(--dim)}
+#msg{position:absolute;left:8px;right:8px;top:8px;margin:auto;max-width:520px;padding:12px 16px;border-radius:10px;background:#3b2320;border:1px solid #c9776a;z-index:5;line-height:1.4}
+aside{width:340px;display:flex;flex-direction:column;background:var(--panel);border-left:1px solid var(--line);min-height:0}
+nav{display:flex;gap:3px;padding:8px 6px}
+nav button{flex:1 0 auto;min-width:44px;padding:0 3px;font-size:13px;white-space:nowrap}
+#panels{flex:1;min-height:0;overflow:auto;padding:4px 12px 16px}
+label{display:block;margin:6px 0}
+label span{display:flex;justify-content:space-between}
+output{color:var(--dim)}
+input[type=range]{width:100%;height:44px;margin:0;accent-color:var(--accent)}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.four{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
+.four button{padding:0 2px;white-space:nowrap;font-size:14px}
+h2{font-size:14px;font-weight:600;margin:4px 0 8px}
+#swatches{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0 4px}
+#swatches button{width:44px;height:44px;padding:0;border-radius:50%;border:2px solid #fff6}
+#swatches button[aria-pressed=true]{outline:3px solid var(--accent);outline-offset:2px}
+#looks button{padding:4px;display:flex;flex-direction:column;align-items:center;gap:2px;font-size:13px;min-width:0}
+#looks canvas{width:100%;aspect-ratio:1;border-radius:6px}
+p.note{color:var(--dim);margin:8px 0;font-size:14px}
+@media (max-width:760px){
+ main{flex-direction:column}
+ aside{width:auto;height:44%;border-left:0;border-top:1px solid var(--line)}
+ header{gap:4px;padding:6px}header .gap{display:none}header button,header select{padding:0 9px;font-size:14px;flex:1 0 auto}
+ h2.mk{display:none}
+ #looks{grid-template-columns:none;grid-auto-flow:column;grid-auto-columns:88px;overflow-x:auto;padding-bottom:4px}
+}
+</style>
+</head>
+<body>
+<header>
+ <button id="open">Open</button>
+ <button id="undo" disabled>Undo</button>
+ <button id="redo" disabled>Redo</button>
+ <button id="compare" disabled>Hold to compare</button>
+ <button id="reset" disabled>Reset</button>
+ <span class="gap"></span>
+ <select id="format" aria-label="Save format"><option value="image/jpeg">JPEG</option><option value="image/png">PNG</option></select>
+ <button id="save" class="primary" disabled>Save</button>
+ <input id="file" type="file" accept="image/*,.heic,.heif" hidden>
+</header>
+<main>
+ <div id="stage">
+  <div id="msg" role="alert" hidden></div>
+  <div id="viewport">
+  <div id="empty"><p>Drop a photo here, or</p><button id="open2" class="primary">Open a photo</button><p>Your photo stays on this computer.</p></div>
+  <div id="wrap" hidden>
+   <canvas id="view" tabindex="0" aria-label="Your photo"></canvas>
+   <div id="brush" hidden></div>
+   <div id="cropbox" tabindex="0" aria-label="Crop area. Arrow keys move it, Shift plus arrows resize it." hidden></div>
+  </div>
+  </div>
+  <div id="zoombar" hidden>
+   <button id="zoomout">Zoom out</button><button id="zoomfit">Fit</button><button id="zoomin">Zoom in</button><button id="pan" aria-pressed="false">Move view</button>
+  </div>
+ </div>
+ <aside>
+  <nav role="tablist" id="tabs"></nav>
+  <div id="panels">
+   <section data-tab="Filters">
+    <h2>One-tap looks</h2>
+    <div class="four" id="presets"></div>
+    <label><span>Filter strength <output></output></span><input type="range" data-key="filterStrength" min="0" max="100"></label>
+    <div class="grid" id="looks"></div>
+   </section>
+   <section data-tab="Adjust" id="adjust" hidden></section>
+   <section data-tab="Touch up" hidden>
+    <div class="grid" id="tools"></div>
+    <div id="brushbox">
+    <label><span>Brush size <output></output></span><input type="range" id="size" min="3" max="100" value="25"></label>
+    <label id="strengthrow"><span>Strength <output></output></span><input type="range" id="strength" min="10" max="100" value="60"></label>
+    <p class="note" id="hint"></p>
+    </div>
+   </section>
+   <section data-tab="Makeup" hidden>
+    <h2 class="mk">Makeup</h2>
+    <div class="four" id="makeup"></div>
+    <div id="swatches" role="group" aria-label="Colour"></div>
+   </section>
+   <section data-tab="Light" hidden>
+    <p class="note">A light effect painted over your photo (not AI relighting). Drag on the photo to place it, or focus the photo and use the arrow keys.</p>
+    <button id="lighttoggle" aria-pressed="false">Add light</button>
+    <label><span>Warmth <output></output></span><input type="range" data-light="warmth" min="-100" max="100"></label>
+    <label><span>Size <output></output></span><input type="range" data-light="size" min="5" max="100"></label>
+    <label><span>Light strength <output></output></span><input type="range" data-light="strength" min="0" max="100"></label>
+    <label><span>Darken surroundings <output></output></span><input type="range" data-light="darken" min="0" max="100"></label>
+   </section>
+   <section data-tab="Crop" hidden>
+    <div class="grid" id="ratios"></div>
+    <p class="grid"><button id="rotl">Rotate left</button><button id="rotr">Rotate right</button></p>
+    <label><span>Straighten <output></output></span><input type="range" data-key="straighten" min="-15" max="15" step="0.5"></label>
+    <p class="note">Drag the box or its corners.</p>
+   </section>
+  </div>
+ </aside>
+</main>
+<script>
+'use strict';
+const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
+const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
+const PREVIEW_MAX = 1600;
+const ADJUST = [['exposure','Exposure'],['contrast','Contrast'],['highlights','Highlights'],['shadows','Shadows'],['warmth','Warmth'],['saturation','Saturation'],['sharpness','Sharpness'],['vignette','Vignette']];
+// name, contrast, saturation, gain rgb, lift rgb
+const LOOKS = [
+ ['Original',1,1,[1,1,1],[0,0,0]],
+ ['Daybreak',1.05,1.1,[1.08,1.03,.97],[.04,.02,.01]],
+ ['Honey',1.08,1.12,[1.12,1.02,.86],[.03,.01,0]],
+ ['Linen',.88,.92,[1.03,1.01,.97],[.1,.09,.08]],
+ ['Cove',1.08,1.05,[.92,1.01,1.1],[0,.03,.06]],
+ ['Matinee',1.18,.82,[1.05,1,.94],[.02,.04,.07]],
+ ['Orchard',1.1,1.3,[1.02,1.06,.92],[0,.02,0]],
+ ['Rosehip',.96,1.02,[1.08,.96,1],[.08,.02,.05]],
+ ['Slate',1.15,.65,[.95,.99,1.05],[.02,.03,.05]],
+ ['Silver',1.05,0,[1.03,1.03,1.03],[.05,.05,.05]],
+ ['Charcoal',1.35,0,[1,1,1],[0,0,0]],
+ ['Postcard',.92,1.18,[1.07,1,.9],[.05,.06,.1]],
+ ['Nightfall',1.12,.9,[.9,.92,1.08],[.03,0,.07]]
+];
+const TOOLS = {spot:'Spot removal', smooth:'Smooth skin', eyes:'Brighten eyes', undereye:'Soften under-eye', shine:'Reduce shine', teeth:'Whiten teeth'};
+const HINTS = {spot:'Tap a blemish. Make the brush a bit bigger than the spot.', smooth:'Paint over skin. Texture is kept.', eyes:'Paint over the eyes.', undereye:'Paint under the eyes.', shine:'Paint over shiny patches.', teeth:'Paint over teeth.'};
+const MAKEUP = {contour:'Contour', blush:'Blush', lips:'Lips', brows:'Brows'};
+const SHADES = {
+ contour:[['Taupe','#8a6f63'],['Warm brown','#96664a'],['Deep','#6b4a3c']],
+ blush:[['Rose','#d9566b'],['Peach','#e8805a'],['Pink','#e4619a'],['Berry','#a83a63'],['Coral','#e5604d']],
+ lips:[['Rose','#b8485c'],['Red','#b3202c'],['Nude','#b06a5c'],['Coral','#d4553f'],['Berry','#8a2350'],['Plum','#6e2b4e']],
+ brows:[['Soft brown','#7a5a46'],['Dark brown','#4a3428'],['Black','#2b2422'],['Auburn','#7c4230']]
+};
+const MAKEUP_HINTS = {contour:'Shade under cheekbones, along the jaw or nose. Shading only.', blush:'Dab on the cheeks.', lips:'Paint over the lips. Zoom in for the edges.', brows:'Paint along the brows.'};
+// tone and light only: touch-ups, makeup and crop are never changed
+const PRESETS = [
+ ['Golden', {warmth:25, highlights:-15, shadows:15, vignette:15}, 'Honey', 70, {warmth:70, size:60, strength:45, darken:10}],
+ ['Soft', {contrast:-12, shadows:25, highlights:-10, saturation:-5}, 'Linen', 55, {warmth:20, size:70, strength:35, darken:0}],
+ ['Fresh', {exposure:10, contrast:10, saturation:10, sharpness:25}, 'Daybreak', 50, {warmth:0, size:65, strength:30, darken:0}],
+ ['Moody', {exposure:-10, contrast:25, saturation:-15, vignette:35}, 'Matinee', 75, {warmth:35, size:40, strength:50, darken:45}]
+];
+const RATIOS = [['Free',0],['1:1',1],['4:5',4/5],['9:16',9/16],['16:9',16/9]];
+
+const fresh = () => ({adj:Object.fromEntries(ADJUST.map(a => [a[0], 0])), filter:'Original', filterStrength:100, light:null, strokes:[], rot90:0, straighten:0, rect:{x:0,y:0,w:1,h:1}, ratio:'Free'});
+const copy = o => JSON.parse(JSON.stringify(o));
+let state = fresh(), history = [JSON.stringify(state)], hi = 0;
+let base = null, work = null, applied = [], preview = null, pscale = 1, name = 'photo';
+let tab = 'Filters', tool = 'spot', comparing = false, loadCount = 0;
+let touchTool = 'spot', makeupTool = 'blush';
+const colours = Object.fromEntries(Object.entries(SHADES).map(([k, v]) => [k, v[0][1]]));
+// zoom and pan only change what is on screen, never the edits or the saved file
+let zoom = 1, panX = 0, panY = 0, panMode = false;
+const MAX_ZOOM = 8;
+const detail = () => Math.min(4096, PREVIEW_MAX * Math.ceil(zoom - .001));
+const brushing = () => tab === 'Touch up' || tab === 'Makeup';
+
+function canvas(w, h, readback) {
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  if (readback !== undefined) c.getContext('2d', {willReadFrequently: readback});
+  return c;
+}
+function message(t) { $('#msg').textContent = t || ''; $('#msg').hidden = !t; if (t) { clearTimeout(message.t); message.t = setTimeout(() => $('#msg').hidden = true, 9000); } }
+
+/* ---------- GPU pass: tone, filter, light, crop ---------- */
+const gc = canvas(1, 1), gl = gc.getContext('webgl2', {alpha:false, antialias:false, premultipliedAlpha:false});
+let prog, U = {}, tex, texKey = null;
+if (gl) {
+  const sh = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); return s; };
+  prog = gl.createProgram();
+  gl.attachShader(prog, sh(gl.VERTEX_SHADER, `#version 300 es
+  void main(){vec2 p=vec2((gl_VertexID<<1)&2,gl_VertexID&2);gl_Position=vec4(p*2.-1.,0,1);}`));
+  gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, `#version 300 es
+  precision highp float;
+  uniform sampler2D tex;
+  uniform vec2 tileOrigin,outSize,tileH,srcOrigin,srcSize,xa,xb,xc,lightPos,vo,vs;
+  uniform float pscale,blurPx,expo,con,hil,sha,warm,sat,shp,vig,fs,fcon,fsat,lightR,lightW,lightS,dark;
+  uniform vec3 gain,lift;
+  out vec4 o;
+  const vec3 W=vec3(.2126,.7152,.0722);
+  void main(){
+    vec2 px=tileOrigin+vec2(gl_FragCoord.x,tileH.y-gl_FragCoord.y);
+    vec2 uv=px/outSize;
+    vec2 img=xa*uv.x+xb*uv.y+xc;
+    vec2 t=(img*pscale-srcOrigin)/srcSize;
+    vec3 c=textureLod(tex,t,0.).rgb;
+    if(shp>0.){
+      vec2 d=blurPx/srcSize; float l=max(0.,log2(blurPx));
+      vec3 b=(textureLod(tex,t+vec2(d.x,0),l).rgb+textureLod(tex,t-vec2(d.x,0),l).rgb+textureLod(tex,t+vec2(0,d.y),l).rgb+textureLod(tex,t-vec2(0,d.y),l).rgb)*.25;
+      c=clamp(c+(c-b)*shp*1.2,0.,1.);
+    }
+    c*=exp2(expo);
+    c=(c-.5)*(1.+con*.6)+.5;
+    float L=clamp(dot(c,W),0.,1.);
+    c+=sha*.3*(1.-smoothstep(0.,.65,L))*(1.-L*.5);
+    c+=hil*.25*smoothstep(.35,1.,L);
+    c*=vec3(1.+warm*.12,1.+warm*.02,1.-warm*.12);
+    c=mix(vec3(dot(c,W)),c,1.+sat);
+    c=clamp(c,0.,1.);
+    vec3 f=(c-.5)*fcon+.5;
+    f=mix(vec3(dot(f,W)),f,fsat);
+    f=f*gain+lift*(1.-f);
+    c=clamp(mix(c,f,fs),0.,1.);
+    if(lightR>0.){
+      vec2 q=(img-lightPos)/lightR; float g=exp(-dot(q,q)*2.);
+      vec3 tint=vec3(1.+lightW*.3,1.,1.-lightW*.4);
+      c+=g*lightS*tint*(c*.6+.12)*(1.-c*.5);
+      c*=1.-dark*.75*(1.-g);
+    }
+    float r=length(uv*vs+vo-.5)*1.4142; // vignette follows the crop
+    c*=1.-vig*.75*smoothstep(.35,1.,r);
+    o=vec4(clamp(c,0.,1.),1.);
+  }`));
+  gl.linkProgram(prog);
+  if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
+  gl.useProgram(prog);
+  for (const n of 'vo vs tileOrigin outSize tileH srcOrigin srcSize xa xb xc lightPos pscale blurPx expo con hil sha warm sat shp vig fs fcon fsat lightR lightW lightS dark gain lift'.split(' ')) U[n] = gl.getUniformLocation(prog, n);
+  tex = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+}
+
+/* ---------- geometry: all edits live in oriented full-size image pixels ---------- */
+function frameSize(s) { return s.rot90 % 2 ? [base.height, base.width] : [base.width, base.height]; }
+function zoomFor(s) { const [w, h] = frameSize(s), a = Math.abs(s.straighten) * Math.PI / 180; return Math.cos(a) + Math.max(w / h, h / w) * Math.sin(a); }
+// output uv (0..1) -> image pixel
+function toImage(s, rect, u, v) {
+  const [fw, fh] = frameSize(s), k = zoomFor(s), a = -s.straighten * Math.PI / 180;
+  const px = ((rect.x + u * rect.w) * fw - fw / 2) / k, py = ((rect.y + v * rect.h) * fh - fh / 2) / k;
+  const x = px * Math.cos(a) - py * Math.sin(a) + fw / 2, y = px * Math.sin(a) + py * Math.cos(a) + fh / 2;
+  const W = base.width, H = base.height;
+  return [[x, y], [y, H - x], [W - x, H - y], [W - y, x]][s.rot90];
+}
+function affine(s, rect) {
+  const c = toImage(s, rect, 0, 0), a = toImage(s, rect, 1, 0), b = toImage(s, rect, 0, 1);
+  return {c, a:[a[0] - c[0], a[1] - c[1]], b:[b[0] - c[0], b[1] - c[1]]};
+}
+function outputSize(s, rect = s.rect) { const [w, h] = frameSize(s); return [Math.max(1, Math.round(rect.w * w)), Math.max(1, Math.round(rect.h * h))]; }
+
+/* The one renderer for preview, thumbnails and export. src is the retouched photo at `scale`. */
+function render(src, scale, s, out, rect = s.rect) {
+  const ow = out.width, oh = out.height, ctx = out.getContext('2d');
+  const m = affine(s, rect), long = Math.max(base.width, base.height);
+  const blurPx = Math.max(1, long / PREVIEW_MAX) * scale;
+  const look = LOOKS.find(l => l[0] === s.filter) || LOOKS[0], a = s.adj, L = s.light;
+  gl.uniform2f(U.outSize, ow, oh);
+  gl.uniform2f(U.vo, (rect.x - s.rect.x) / s.rect.w, (rect.y - s.rect.y) / s.rect.h); gl.uniform2f(U.vs, rect.w / s.rect.w, rect.h / s.rect.h);
+  gl.uniform2f(U.xa, ...m.a); gl.uniform2f(U.xb, ...m.b); gl.uniform2f(U.xc, ...m.c);
+  gl.uniform1f(U.pscale, scale); gl.uniform1f(U.blurPx, Math.max(1, blurPx));
+  gl.uniform1f(U.expo, a.exposure / 100); gl.uniform1f(U.con, a.contrast / 100);
+  gl.uniform1f(U.hil, a.highlights / 100); gl.uniform1f(U.sha, a.shadows / 100);
+  gl.uniform1f(U.warm, a.warmth / 100); gl.uniform1f(U.sat, a.saturation / 100);
+  gl.uniform1f(U.shp, a.sharpness / 100); gl.uniform1f(U.vig, a.vignette / 100);
+  gl.uniform1f(U.fs, look === LOOKS[0] ? 0 : s.filterStrength / 100);
+  gl.uniform1f(U.fcon, look[1]); gl.uniform1f(U.fsat, look[2]);
+  gl.uniform3f(U.gain, ...look[3]); gl.uniform3f(U.lift, ...look[4]);
+  gl.uniform1f(U.lightR, L ? L.size / 100 * long * .6 : 0);
+  if (L) { gl.uniform2f(U.lightPos, L.x, L.y); gl.uniform1f(U.lightW, L.warmth / 100); gl.uniform1f(U.lightS, L.strength / 100); gl.uniform1f(U.dark, L.darken / 100); }
+  const whole = src.width <= 4096 && src.height <= 4096, step = whole ? 4096 : 2048;
+  const margin = Math.ceil(blurPx * 4) + 4;
+  for (let ty = 0; ty < oh; ty += step) for (let tx = 0; tx < ow; tx += step) {
+    const tw = Math.min(step, ow - tx), th = Math.min(step, oh - ty);
+    let sx = 0, sy = 0, sw = src.width, shh = src.height, part = src;
+    if (!whole) {
+      const xs = [], ys = [];
+      for (const [u, v] of [[tx, ty], [tx + tw, ty], [tx, ty + th], [tx + tw, ty + th]]) { const p = toImage(s, rect, u / ow, v / oh); xs.push(p[0] * scale); ys.push(p[1] * scale); }
+      // origin aligned to 16 so sharpening's mip levels line up between tiles
+      sx = clamp(Math.floor((Math.min(...xs) - margin) / 16) * 16, 0, src.width - 1);
+      sy = clamp(Math.floor((Math.min(...ys) - margin) / 16) * 16, 0, src.height - 1);
+      sw = Math.max(1, clamp(Math.ceil((Math.max(...xs) + margin) / 16) * 16, 0, src.width) - sx);
+      shh = Math.max(1, clamp(Math.ceil((Math.max(...ys) + margin) / 16) * 16, 0, src.height) - sy);
+      part = canvas(sw, shh); part.getContext('2d').drawImage(src, sx, sy, sw, shh, 0, 0, sw, shh);
+    }
+    const key = whole ? src : null;
+    if (!key || texKey !== key) {
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, part);
+      gl.generateMipmap(gl.TEXTURE_2D); texKey = key;
+    }
+    if (gc.width !== tw || gc.height !== th) { gc.width = tw; gc.height = th; }
+    gl.viewport(0, 0, tw, th);
+    gl.uniform2f(U.tileOrigin, tx, ty); gl.uniform2f(U.tileH, tw, th);
+    gl.uniform2f(U.srcOrigin, sx, sy); gl.uniform2f(U.srcSize, sw, shh);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    ctx.drawImage(gc, tx, ty);
+    if (part !== src) part.width = part.height = 0;
+  }
+  return out;
+}
+
+/* ---------- touch-ups: computed once, at full size, inside the brush only ---------- */
+function boxBlur(src, w, h, r) {
+  let a = src, b = new Float32Array(src.length);
+  for (let pass = 0; pass < 2; pass++) {
+    for (const horiz of [true, false]) {
+      const n = horiz ? w : h, lines = horiz ? h : w, stride = horiz ? 3 : w * 3, ls = horiz ? w * 3 : 3;
+      for (let l = 0; l < lines; l++) for (let ch = 0; ch < 3; ch++) {
+        const o = l * ls + ch; let sum = 0;
+        for (let i = -r; i <= r; i++) sum += a[o + clamp(i, 0, n - 1) * stride];
+        for (let i = 0; i < n; i++) {
+          b[o + i * stride] = sum / (2 * r + 1);
+          sum += a[o + Math.min(n - 1, i + r + 1) * stride] - a[o + Math.max(0, i - r) * stride];
+        }
+      }
+      const t = a === src ? new Float32Array(src.length) : a; a = b; b = t;
+    }
+  }
+  return a;
+}
+function brushMask(pts, R, x0, y0, w, h, hard) {
+  const mask = new Float32Array(w * h), inner = R * hard;
+  for (let i = 0; i < Math.max(1, pts.length - 1); i++) {
+    const [ax, ay] = pts[i], [bx, by] = pts[Math.min(i + 1, pts.length - 1)];
+    const dx = bx - ax, dy = by - ay, len = dx * dx + dy * dy;
+    const xa = Math.max(0, Math.floor(Math.min(ax, bx) - R - x0)), xb = Math.min(w - 1, Math.ceil(Math.max(ax, bx) + R - x0));
+    const ya = Math.max(0, Math.floor(Math.min(ay, by) - R - y0)), yb = Math.min(h - 1, Math.ceil(Math.max(ay, by) + R - y0));
+    for (let y = ya; y <= yb; y++) for (let x = xa; x <= xb; x++) {
+      const px = x + x0 + .5 - ax, py = y + y0 + .5 - ay;
+      const t = len ? clamp((px * dx + py * dy) / len, 0, 1) : 0, d = Math.hypot(px - t * dx, py - t * dy);
+      if (d >= R) continue;
+      const q = d <= inner ? 1 : (R - d) / (R - inner), v = q * q * (3 - 2 * q);
+      if (v > mask[y * w + x]) mask[y * w + x] = v;
+    }
+  }
+  return mask;
+}
+// Replace a tapped spot with a nearby patch of the same texture, tone-matched at its edge.
+function healSpot(ctx, st) {
+  const [cx, cy] = st.points[0], R = st.size / 2, W = ctx.canvas.width, H = ctx.canvas.height;
+  const reach = Math.ceil(R * 4.6) + 2;
+  const x0 = clamp(Math.floor(cx - reach), 0, W - 1), y0 = clamp(Math.floor(cy - reach), 0, H - 1);
+  const w = clamp(Math.ceil(cx + reach), 1, W) - x0, h = clamp(Math.ceil(cy + reach), 1, H) - y0;
+  const id = ctx.getImageData(x0, y0, w, h), d = id.data, orig = d.slice();
+  const at = (x, y) => (clamp(Math.round(y), 0, h - 1) * w + clamp(Math.round(x), 0, w - 1)) * 4;
+  const lx = cx - x0, ly = cy - y0, ring = [];
+  for (let i = 0; i < 64; i++) { const t = i / 64 * Math.PI * 2; ring.push([lx + Math.cos(t) * R * 1.08, ly + Math.sin(t) * R * 1.08]); }
+  let best = null;
+  for (const dist of [2.2, 2.8, 3.5]) for (let i = 0; i < 16; i++) {
+    const t = i / 16 * Math.PI * 2, ox = Math.round(Math.cos(t) * R * dist), oy = Math.round(Math.sin(t) * R * dist);
+    if (cx + ox - R * 1.1 < 0 || cy + oy - R * 1.1 < 0 || cx + ox + R * 1.1 > W || cy + oy + R * 1.1 > H) continue;
+    const diff = ring.map(([x, y]) => { const a = at(x, y), b = at(x + ox, y + oy); return [orig[a] - orig[b], orig[a+1] - orig[b+1], orig[a+2] - orig[b+2]]; });
+    const mean = [0, 1, 2].map(c => diff.reduce((s, v) => s + v[c], 0) / diff.length);
+    let score = diff.reduce((s, v) => s + (v[0]-mean[0])**2 + (v[1]-mean[1])**2 + (v[2]-mean[2])**2, 0);
+    // the patch itself should be free of blemishes and edges
+    for (let j = 0; j < 40; j++) { const rr = R * Math.sqrt((j + .5) / 40), a = at(lx + ox + Math.cos(j * 2.4) * rr, ly + oy + Math.sin(j * 2.4) * rr), b = at(ring[j][0] + ox, ring[j][1] + oy); score += .5 * ((orig[a] - orig[b])**2 + (orig[a+1] - orig[b+1])**2); }
+    if (!best || score < best.score) best = {score, ox, oy, diff};
+  }
+  if (!best) return;
+  const mask = brushMask([st.points[0]], R, x0, y0, w, h, .82);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const m = mask[y * w + x]; if (!m) continue;
+    let sw = 0, r = 0, g = 0, b = 0;
+    for (let i = 0; i < 64; i += 2) { const q = 1 / ((x + .5 - ring[i][0])**2 + (y + .5 - ring[i][1])**2 + R * R * .02); sw += q; r += q * best.diff[i][0]; g += q * best.diff[i][1]; b += q * best.diff[i][2]; }
+    const o = (y * w + x) * 4, s = at(x + best.ox, y + best.oy), fix = [r / sw, g / sw, b / sw];
+    for (let c = 0; c < 3; c++) d[o + c] = orig[o + c] + (orig[s + c] + fix[c] - orig[o + c]) * m;
+  }
+  ctx.putImageData(id, x0, y0);
+}
+function applyStroke(ctx, st) {
+  if (st.tool === 'spot') return healSpot(ctx, st);
+  const makeup = MAKEUP[st.tool] !== undefined;
+  const R = st.size / 2, W = ctx.canvas.width, H = ctx.canvas.height, pad = Math.ceil(R * .6) + 2;
+  const xs = st.points.map(p => p[0]), ys = st.points.map(p => p[1]);
+  const x0 = clamp(Math.floor(Math.min(...xs) - R - pad), 0, W - 1), y0 = clamp(Math.floor(Math.min(...ys) - R - pad), 0, H - 1);
+  const w = clamp(Math.ceil(Math.max(...xs) + R + pad), 1, W) - x0, h = clamp(Math.ceil(Math.max(...ys) + R + pad), 1, H) - y0;
+  const id = ctx.getImageData(x0, y0, w, h), d = id.data, mask = brushMask(st.points, R, x0, y0, w, h, {contour:.05, blush:0, lips:.55, brows:.3}[st.tool] ?? .4), k = st.strength / 100;
+  const C = makeup ? [1, 3, 5].map(i => parseInt(st.color.slice(i, i + 2), 16)) : null;
+  const CL = makeup ? .21 * C[0] + .72 * C[1] + .07 * C[2] : 0;
+  let fine, broad, mean = 0;
+  if (st.tool === 'smooth') {
+    const f = new Float32Array(w * h * 3);
+    for (let i = 0; i < w * h; i++) for (let c = 0; c < 3; c++) f[i * 3 + c] = d[i * 4 + c];
+    fine = boxBlur(f, w, h, Math.max(1, Math.round(R * .05)));
+    broad = boxBlur(f, w, h, Math.max(3, Math.round(R * .3)));
+  }
+  if (st.tool === 'shine') {
+    let sw = 0;
+    for (let i = 0; i < w * h; i++) if (mask[i]) { mean += mask[i] * (.21 * d[i*4] + .72 * d[i*4+1] + .07 * d[i*4+2]); sw += mask[i]; }
+    mean /= sw || 1;
+  }
+  const smooth = (a, b, v) => { const t = clamp((v - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+  for (let i = 0; i < w * h; i++) {
+    const m = mask[i] * k; if (!m) continue;
+    const o = i * 4, r = d[o], g = d[o+1], b = d[o+2], L = .21 * r + .72 * g + .07 * b;
+    let n = [r, g, b];
+    if (st.tool === 'contour') {                 // multiply: darkens only, grain scales with it
+      n = n.map((v, c) => v * (1 - .45 * (1 - C[c] / 255)));
+    } else if (st.tool === 'blush') {            // new hue, the skin's own light and dark kept
+      n = n.map((v, c) => v + (L + (C[c] - CL) * .75 - v) * .6 - (1 - C[c] / 255) * v * .06);
+    } else if (st.tool === 'lips') {
+      const f = 1 + (clamp(CL / 130, .4, 1.15) - 1) * .5;
+      n = n.map((v, c) => v + (L * f + (C[c] - CL) * .85 - v) * .85);
+    } else if (st.tool === 'brows') {
+      const q = .55 + .45 * (1 - smooth(60, 190, L));   // existing hairs take more colour
+      n = n.map((v, c) => v * (1 - .75 * q * (1 - C[c] / 255)));
+    } else if (st.tool === 'smooth') {
+      for (let c = 0; c < 3; c++) {
+        const band = fine[i*3+c] - broad[i*3+c];           // blotches: mid-size detail only
+        n[c] = d[o+c] - band * Math.exp(-((band / 28) ** 2)); // strong edges are kept
+      }
+    } else if (st.tool === 'eyes') {
+      const q = smooth(35, 150, L);
+      n = n.map(v => v + (v - L) * .05 + q * (255 - v) * .3 + q * 6);
+    } else if (st.tool === 'undereye') {
+      const q = (1 - L / 255) * 48;
+      n = [r + q * 1.05, g + q, b + q * .85];
+    } else if (st.tool === 'shine') {
+      const excess = L - mean * 1.04;
+      if (excess > 0) { const f = (L - excess * .7) / L; n = [r * f, g * f, b * f]; }
+    } else if (st.tool === 'teeth') {
+      const q = smooth(70, 130, L) * (1 - smooth(45, 95, r - g)); // skip lips and gums
+      n = n.map(v => v + (L - v) * .7 * q + 16 * q);
+    }
+    for (let c = 0; c < 3; c++) d[o+c] = d[o+c] + (n[c] - d[o+c]) * m;
+  }
+  ctx.putImageData(id, x0, y0);
+}
+let srcVersion = 0, shownVersion = -1;
+function syncStrokes() {
+  const want = state.strokes.map(s => JSON.stringify(s));
+  if (want.length === applied.length && want.every((v, i) => v === applied[i])) return;
+  if (applied.length > want.length || applied.some((v, i) => v !== want[i])) { if (work) work.getContext('2d').drawImage(base, 0, 0); applied = []; }
+  if (want.length && !work) { work = canvas(base.width, base.height, true); work.getContext('2d').drawImage(base, 0, 0); }
+  for (let i = applied.length; i < want.length; i++) applyStroke(work.getContext('2d'), state.strokes[i]);
+  applied = want; srcVersion++;
+}
+function scaled(src, w, h) {
+  let c = src;
+  while (c.width > w * 2) { const n = canvas(Math.round(c.width / 2), Math.round(c.height / 2)); const x = n.getContext('2d'); x.imageSmoothingQuality = 'high'; x.drawImage(c, 0, 0, n.width, n.height); c = n; }
+  const out = canvas(w, h), x = out.getContext('2d'); x.imageSmoothingQuality = 'high'; x.drawImage(c, 0, 0, w, h); return out;
+}
+// The preview source is just detailed enough for what is on screen, so a tight crop stays sharp.
+let previewWidth = 0;
+function updateSource() {
+  syncStrokes();
+  const src = applied.length ? work : base, long = Math.max(base.width, base.height);
+  const [ow, oh] = outputSize(state, viewRect());
+  const want = Math.min(1, 4096 / long, Math.min(1, detail() / Math.max(ow, oh)) * zoomFor(state));
+  // in steps of 320 px, so dragging Straighten does not rescale the photo on every move
+  const w = clamp(Math.ceil((base.width * want - .5) / 320) * 320, 1, Math.min(base.width, Math.floor(base.width * Math.min(1, 4096 / long)))), changed = shownVersion !== srcVersion;
+  if (!changed && previewWidth === w) return false;
+  preview = w === base.width && !applied.length ? src : scaled(src, w, Math.max(1, Math.round(base.height * w / base.width)));
+  previewWidth = w; pscale = preview.width / base.width;
+  shownVersion = srcVersion; return changed;
+}
+
+/* ---------- screen ---------- */
+const view = $('#view');
+const viewRect = () => tab === 'Crop' ? {x:0,y:0,w:1,h:1} : state.rect;
+function draw() {
+  if (!base) return;
+  const changed = updateSource();
+  if (comparing) {
+    view.width = preview.width; view.height = preview.height;
+    view.getContext('2d').drawImage(scaled(base, preview.width, preview.height), 0, 0);
+  } else {
+    const rect = viewRect(), [ow, oh] = outputSize(state, rect), f = Math.min(1, detail() / Math.max(ow, oh));
+    view.width = Math.max(1, Math.round(ow * f)); view.height = Math.max(1, Math.round(oh * f));
+    render(preview, pscale, state, view, rect);
+  }
+  layout();
+  if (changed) thumbs();
+}
+function layout() {
+  if (!base) return;
+  const st = $('#viewport'), pad = st.clientWidth < 500 ? 12 : 32;
+  const f = Math.min((st.clientWidth - pad) / view.width, (st.clientHeight - pad) / view.height) * zoom;
+  view.style.width = view.width * f + 'px'; view.style.height = view.height * f + 'px';
+  const mx = Math.max(0, (view.width * f - st.clientWidth + pad) / 2), my = Math.max(0, (view.height * f - st.clientHeight + pad) / 2);
+  panX = clamp(panX, -mx, mx); panY = clamp(panY, -my, my);
+  $('#wrap').style.transform = `translate(${panX}px,${panY}px)`;
+  $('#zoomout').disabled = $('#zoomfit').disabled = zoom === 1; $('#zoomin').disabled = zoom === MAX_ZOOM;
+  $('#pan').setAttribute('aria-pressed', panMode); $('#stage').classList.toggle('panning', panMode);
+  const box = $('#cropbox'); box.hidden = tab !== 'Crop' || comparing;
+  const r = state.rect;
+  Object.assign(box.style, {left:r.x*100+'%', top:r.y*100+'%', width:r.w*100+'%', height:r.h*100+'%'});
+}
+let queued = false;
+const soon = () => { if (!queued) { queued = true; requestAnimationFrame(() => { queued = false; draw(); }); } };
+function thumbs() {
+  const side = Math.min(base.width, base.height), sq = canvas(120, 120);
+  sq.getContext('2d').drawImage(preview, (preview.width - side * pscale) / 2, (preview.height - side * pscale) / 2, side * pscale, side * pscale, 0, 0, 120, 120);
+  const keep = [base, texKey];
+  const fake = {width:side, height:side};
+  base = fake; texKey = null;
+  for (const b of $$('#looks button')) render(sq, 120 / side, {...fresh(), filter:b.dataset.look}, b.querySelector('canvas'));
+  base = keep[0]; texKey = null;
+}
+function controls() {
+  for (const i of $$('input[type=range]')) {
+    if (i.dataset.key === 'filterStrength') i.value = state.filterStrength;
+    else if (i.dataset.key === 'straighten') i.value = state.straighten;
+    else if (i.dataset.key) i.value = state.adj[i.dataset.key];
+    else if (i.dataset.light) { i.value = state.light ? state.light[i.dataset.light] : lightDefault()[i.dataset.light]; i.disabled = !state.light; }
+    i.parentNode.querySelector('output').textContent = i.value;
+  }
+  for (const b of $$('#looks button')) b.setAttribute('aria-pressed', b.dataset.look === state.filter);
+  for (const b of $$('#tools button, #makeup button')) b.setAttribute('aria-pressed', b.dataset.tool === tool);
+  const sw = $('#swatches');
+  if (MAKEUP[tool] && sw.dataset.for !== tool) {
+    sw.dataset.for = tool; sw.textContent = '';
+    for (const [label, hex] of SHADES[tool]) {
+      const b = document.createElement('button'); b.style.background = hex; b.dataset.colour = hex; b.title = label; b.setAttribute('aria-label', label);
+      b.onclick = () => { colours[tool] = hex; controls(); }; sw.append(b);
+    }
+  }
+  for (const b of sw.children) b.setAttribute('aria-pressed', b.dataset.colour === colours[tool]);
+  for (const b of $$('#ratios button')) b.setAttribute('aria-pressed', b.textContent === state.ratio);
+  $('#strengthrow').hidden = tool === 'spot';
+  $('#hint').textContent = (HINTS[tool] || MAKEUP_HINTS[tool]) + ' Keyboard: focus the photo, move with arrows, press Enter.';
+  $('#lighttoggle').setAttribute('aria-pressed', !!state.light);
+  $('#lighttoggle').textContent = state.light ? 'Remove light' : 'Add light';
+  $('#undo').disabled = hi === 0; $('#redo').disabled = hi === history.length - 1;
+  for (const id of ['#compare', '#reset', '#save']) $(id).disabled = !base;
+}
+function commit() {
+  const s = JSON.stringify(state);
+  if (s !== history[hi]) { history.length = hi + 1; history.push(s); hi++; }
+  controls();
+}
+function restore(i) { if (!base || i < 0 || i >= history.length) return; hi = i; state = JSON.parse(history[i]); controls(); draw(); }
+const undo = () => restore(hi - 1), redo = () => restore(hi + 1);
+
+const lightDefault = () => ({x:base ? base.width / 2 : 0, y:base ? base.height * .35 : 0, warmth:30, size:45, strength:55, darken:20});
+function cropTo(ratio) {
+  const r = RATIOS.find(x => x[0] === ratio)[1], [fw, fh] = frameSize(state);
+  state.ratio = ratio;
+  if (!r) state.rect = {x:0,y:0,w:1,h:1};
+  else { const w = Math.min(1, r * fh / fw), h = Math.min(1, fw / r / fh); state.rect = {x:(1-w)/2, y:(1-h)/2, w, h}; }
+}
+function rotate(dir) {
+  const r = state.rect;
+  state.rect = dir > 0 ? {x:1-r.y-r.h, y:r.x, w:r.h, h:r.w} : {x:r.y, y:1-r.x-r.w, w:r.h, h:r.w};
+  state.rot90 = (state.rot90 + dir + 4) % 4;
+  state.ratio = 'Free';
+}
+function setValue(key, v) {
+  if (key in state.adj) state.adj[key] = +v;
+  else if (key === 'filterStrength' || key === 'straighten') state[key] = +v;
+  else if (key === 'rot90') { while (state.rot90 !== ((v % 4) + 4) % 4) rotate(1); }
+  else if (key === 'light') state.light = v ? {...lightDefault(), ...v} : null;
+  else if (key === 'ratio') cropTo(v);
+  else if (key === 'filter' || key === 'rect') state[key] = copy(v);
+  else throw new Error('Unknown setting ' + key);
+}
+
+async function loadBlob(blob, fileName) {
+  const ticket = ++loadCount;
+  let bmp;
+  try {
+    bmp = await createImageBitmap(blob, {imageOrientation:'from-image'});
+  } catch (e) {
+    const heic = /hei[cf]/i.test(blob.type + (fileName || ''));
+    message(heic ? "This browser can't open HEIC photos. Open the editor in Safari, or export the photo as JPEG first."
+                 : "That file couldn't be opened. Please choose a JPEG, PNG or WebP photo.");
+    return false;
+  }
+  if (ticket !== loadCount) return false;
+  try {
+    const c = canvas(bmp.width, bmp.height, true), x = c.getContext('2d');
+    x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(bmp, 0, 0);
+    bmp.close();
+    x.getImageData(0, 0, 1, 1);
+    base = c;
+  } catch (e) { message('This photo is too large for the browser to open.'); return false; }
+  work = null; applied = []; srcVersion++; texKey = null;
+  state = fresh(); history = [JSON.stringify(state)]; hi = 0;
+  name = (fileName || 'photo').replace(/\.[^.]+$/, '');
+  message(''); $('#empty').hidden = true; $('#wrap').hidden = false;
+  cursor = null; zoom = 1; panX = panY = 0; panMode = false; $('#zoombar').hidden = false; controls(); draw();
+  return true;
+}
+function renderFull() {
+  if (!base) throw new Error('No photo open');
+  syncStrokes();
+  const [w, h] = outputSize(state), out = canvas(w, h);
+  render(applied.length ? work : base, 1, state, out);
+  texKey = null;
+  return out;
+}
+async function exportBlob(type = 'image/jpeg') {
+  const out = renderFull();
+  const blob = await new Promise(res => out.toBlob(res, type, .95));
+  out.width = out.height = 0;
+  if (!blob) throw new Error('The browser could not create the file');
+  return blob;
+}
+async function save() {
+  const type = $('#format').value;
+  $('#save').disabled = true; $('#save').textContent = 'Saving…';
+  await new Promise(r => setTimeout(r, 30));
+  try {
+    const url = URL.createObjectURL(await exportBlob(type));
+    const a = document.createElement('a'); a.href = url; a.download = name + '-edited.' + (type === 'image/png' ? 'png' : 'jpg'); a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+  } catch (e) { message('Saving failed: ' + e.message); }
+  $('#save').disabled = false; $('#save').textContent = 'Save';
+}
+
+/* ---------- controls ---------- */
+for (const t of ['Filters', 'Adjust', 'Touch up', 'Makeup', 'Light', 'Crop']) {
+  const b = document.createElement('button'); b.role = 'tab'; b.textContent = t; b.setAttribute('aria-selected', t === tab);
+  b.onclick = () => { tab = t; for (const x of $$('#tabs button')) x.setAttribute('aria-selected', x === b); for (const s of $$('section')) s.hidden = s.dataset.tab !== t; $('#brush').hidden = true;
+    if (brushing()) { tool = t === 'Makeup' ? makeupTool : touchTool; $(`section[data-tab="${t}"]`).append($('#brushbox')); }
+    controls(); draw(); };
+  $('#tabs').append(b);
+}
+for (const [key, label] of ADJUST) {
+  const min = key === 'sharpness' || key === 'vignette' ? 0 : -100;
+  $('#adjust').insertAdjacentHTML('beforeend', `<label><span>${label} <output></output></span><input type="range" data-key="${key}" min="${min}" max="100"></label>`);
+}
+for (const [look] of LOOKS) {
+  const b = document.createElement('button'); b.dataset.look = look; b.append(canvas(120, 120), look);
+  b.onclick = () => { if (!base) return; state.filter = look; commit(); draw(); };
+  $('#looks').append(b);
+}
+for (const [id, label] of Object.entries(TOOLS)) {
+  const b = document.createElement('button'); b.dataset.tool = id; b.textContent = label;
+  b.onclick = () => { tool = touchTool = id; controls(); };
+  $('#tools').append(b);
+}
+for (const [id, label] of Object.entries(MAKEUP)) {
+  const b = document.createElement('button'); b.dataset.tool = id; b.textContent = label;
+  b.onclick = () => { tool = makeupTool = id; controls(); };
+  $('#makeup').append(b);
+}
+function applyPreset(label) {
+  const [, adj, filter, strength, light] = PRESETS.find(p => p[0] === label);
+  const [x, y] = toImage(state, state.rect, .5, .38);
+  Object.assign(state, {adj:{...fresh().adj, ...adj}, filter, filterStrength:strength, light:{...light, x, y}});
+  commit(); draw();
+}
+for (const [label] of PRESETS) {
+  const b = document.createElement('button'); b.textContent = label; b.dataset.preset = label;
+  b.onclick = () => { if (base) applyPreset(label); };
+  $('#presets').append(b);
+}
+for (const [r] of RATIOS) {
+  const b = document.createElement('button'); b.textContent = r;
+  b.onclick = () => { if (!base) return; cropTo(r); commit(); draw(); };
+  $('#ratios').append(b);
+}
+for (const i of $$('input[type=range]')) {
+  i.addEventListener('input', () => {
+    i.parentNode.querySelector('output').textContent = i.value;
+    if (!base) return;
+    if (i.dataset.key) setValue(i.dataset.key, i.value);
+    else if (i.dataset.light && state.light) state.light[i.dataset.light] = +i.value;
+    else return;
+    soon();
+  });
+  i.addEventListener('change', () => { if (base && (i.dataset.key || i.dataset.light)) commit(); });
+}
+$('#lighttoggle').onclick = () => { if (!base) return; state.light = state.light ? null : lightDefault(); commit(); draw(); };
+$('#rotl').onclick = () => { if (base) { rotate(-1); commit(); draw(); } };
+$('#rotr').onclick = () => { if (base) { rotate(1); commit(); draw(); } };
+$('#undo').onclick = undo; $('#redo').onclick = redo;
+$('#reset').onclick = () => { if (!base) return; state = fresh(); commit(); draw(); };
+$('#save').onclick = save;
+$('#open').onclick = $('#open2').onclick = () => $('#file').click();
+$('#file').onchange = e => { const f = e.target.files[0]; if (f) loadBlob(f, f.name); e.target.value = ''; };
+addEventListener('dragover', e => e.preventDefault());
+addEventListener('drop', e => { e.preventDefault(); const f = e.dataTransfer.files[0]; if (f) loadBlob(f, f.name); });
+
+const cmp = $('#compare');
+const hold = on => { if (base && comparing !== on) { comparing = on; draw(); } };
+cmp.addEventListener('pointerdown', () => hold(true));
+for (const ev of ['pointerup', 'pointerleave', 'pointercancel', 'blur']) cmp.addEventListener(ev, () => hold(false));
+cmp.addEventListener('keydown', e => { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); hold(true); } });
+cmp.addEventListener('keyup', () => hold(false));
+cmp.addEventListener('contextmenu', e => e.preventDefault());
+
+addEventListener('keydown', e => {
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); }
+});
+
+// photo: brush and light
+let cursor = null, stroke = null, lightDrag = false;
+const uvOf = e => { const r = view.getBoundingClientRect(); return [clamp((e.clientX - r.left) / r.width, 0, 1), clamp((e.clientY - r.top) / r.height, 0, 1)]; };
+// the brush keeps its size on screen, so zooming in gives finer work
+const brushSize = () => Math.max(4, $('#size').value / 100 * .12 * Math.max(base.width, base.height) / zoom);
+function showBrush(uv) {
+  const b = $('#brush'); b.hidden = !brushing() || panMode || !uv; if (b.hidden) return;
+  const d = brushSize() * parseFloat(view.style.width) * zoomFor(state) / outputSize(state, viewRect())[0];
+  Object.assign(b.style, {left:uv[0]*100+'%', top:uv[1]*100+'%', width:d+'px', height:d+'px'});
+}
+const newStroke = p => ({tool, size:brushSize(), strength:tool === 'spot' ? 100 : +$('#strength').value, ...(MAKEUP[tool] && {color:colours[tool]}), points:[p]});
+function addStroke(s) {
+  if (!base) return;
+  if (!TOOLS[s.tool] && !MAKEUP[s.tool]) throw new Error('Unknown tool');
+  state.strokes = [...state.strokes, {tool:s.tool, size:+s.size, strength:s.strength === undefined ? 60 : +s.strength, ...(MAKEUP[s.tool] && {color:s.color || SHADES[s.tool][0][1]}), points:s.points.map(p => [p[0], p[1]])}];
+  commit(); draw();
+}
+function placeLight(uv) { const [x, y] = toImage(state, viewRect(), ...uv); state.light = {...(state.light || lightDefault()), x, y}; soon(); }
+view.addEventListener('pointerdown', e => {
+  if (!base || comparing || e.button) return;
+  const uv = uvOf(e);
+  if (brushing()) { view.setPointerCapture?.(e.pointerId); stroke = newStroke(toImage(state, viewRect(), ...uv)); showBrush(uv); }
+  else if (tab === 'Light') { view.setPointerCapture?.(e.pointerId); lightDrag = true; placeLight(uv); controls(); }
+});
+view.addEventListener('pointermove', e => {
+  if (!base) return;
+  const uv = uvOf(e); showBrush(uv);
+  if (lightDrag) placeLight(uv);
+  if (stroke && stroke.tool !== 'spot') {
+    const p = toImage(state, viewRect(), ...uv), q = stroke.points[stroke.points.length - 1];
+    if (Math.hypot(p[0] - q[0], p[1] - q[1]) > stroke.size / 8) { stroke.points.push(p); trail(); }
+  }
+});
+function trail() { // light preview of the painted path while dragging
+  const x = view.getContext('2d'), m = affine(state, viewRect()), det = m.a[0]*m.b[1] - m.a[1]*m.b[0];
+  const toView = p => { const dx = p[0] - m.c[0], dy = p[1] - m.c[1]; return [(dx*m.b[1] - dy*m.b[0]) / det * view.width, (m.a[0]*dy - m.a[1]*dx) / det * view.height]; };
+  const a = toView(stroke.points.at(-2)), b = toView(stroke.points.at(-1));
+  x.strokeStyle = '#ffffff30'; x.lineCap = 'round'; x.lineWidth = stroke.size * view.width * zoomFor(state) / outputSize(state, viewRect())[0];
+  x.beginPath(); x.moveTo(...a); x.lineTo(...b); x.stroke();
+}
+function endPointer(e) {
+  if (stroke) { const s = stroke; stroke = null; e.type === 'pointercancel' ? draw() : addStroke(s); }
+  if (lightDrag) { lightDrag = false; commit(); draw(); }
+}
+view.addEventListener('pointerup', endPointer);
+view.addEventListener('pointercancel', endPointer);
+view.addEventListener('pointerleave', () => { if (!stroke) $('#brush').hidden = true; });
+view.addEventListener('keydown', e => {
+  if (!base) return;
+  const d = {ArrowLeft:[-1,0], ArrowRight:[1,0], ArrowUp:[0,-1], ArrowDown:[0,1]}[e.key], step = (e.shiftKey ? .1 : .02) / zoom;
+  if (panMode) { if (d) { e.preventDefault(); panX -= d[0] * 60; panY -= d[1] * 60; layout(); } }
+  else if (brushing()) {
+    cursor = cursor || [.5, .5];
+    if (d) { e.preventDefault(); cursor = [clamp(cursor[0] + d[0]*step, 0, 1), clamp(cursor[1] + d[1]*step, 0, 1)]; reveal(cursor); showBrush(cursor); }
+    else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); showBrush(cursor); addStroke(newStroke(toImage(state, viewRect(), ...cursor))); }
+  } else if (tab === 'Light' && d) {
+    e.preventDefault();
+    const m = affine(state, viewRect()), L = state.light || lightDefault();
+    state.light = {...L, x:L.x + (d[0]*m.a[0] + d[1]*m.b[0])*step, y:L.y + (d[0]*m.a[1] + d[1]*m.b[1])*step};
+    commit(); draw();
+  }
+});
+
+/* ---------- zoom and pan ---------- */
+function zoomTo(z, x, y) { // keep the point under (x, y) still
+  if (!base) return;
+  z = clamp(z, 1, MAX_ZOOM); if (Math.abs(z - 1) < .02) z = 1;
+  const r = $('#viewport').getBoundingClientRect(), cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+  const dx = (x ?? cx) - cx, dy = (y ?? cy) - cy, k = z / zoom, before = detail();
+  panX = dx - (dx - panX) * k; panY = dy - (dy - panY) * k; zoom = z;
+  if (z === 1) { panX = panY = 0; }
+  layout(); $('#brush').hidden = true;
+  if (detail() !== before) soon(); // sharper preview when close up
+}
+function reveal(uv) {
+  const v = view.getBoundingClientRect(), s = $('#viewport').getBoundingClientRect();
+  const x = v.left + uv[0] * v.width, y = v.top + uv[1] * v.height;
+  panX += clamp(x, s.left + 30, s.right - 30) - x; panY += clamp(y, s.top + 30, s.bottom - 30) - y;
+  layout();
+}
+$('#zoomin').onclick = () => zoomTo(zoom * 1.5);
+$('#zoomout').onclick = () => zoomTo(zoom / 1.5);
+$('#zoomfit').onclick = () => zoomTo(1);
+$('#pan').onclick = () => { panMode = !panMode; layout(); };
+addEventListener('keydown', e => {
+  if (e.metaKey || e.ctrlKey || e.altKey || !base) return;
+  if (e.key === '+' || e.key === '=') zoomTo(zoom * 1.5); else if (e.key === '-') zoomTo(zoom / 1.5); else if (e.key === '0') zoomTo(1);
+});
+$('#stage').addEventListener('wheel', e => {
+  if (!base) return;
+  e.preventDefault();
+  if (e.ctrlKey || e.metaKey) zoomTo(zoom * Math.exp(-clamp(e.deltaY, -60, 60) * .01), e.clientX, e.clientY);
+  else { panX -= e.deltaX; panY -= e.deltaY; layout(); }
+}, {passive:false});
+let gestureZoom = 1; // Safari trackpad pinch
+$('#stage').addEventListener('gesturestart', e => { e.preventDefault(); gestureZoom = zoom; });
+$('#stage').addEventListener('gesturechange', e => { e.preventDefault(); if (!fingers.size) zoomTo(gestureZoom * e.scale, e.clientX, e.clientY); });
+
+// A second finger, the Move button or the middle mouse button turn a touch into pan/zoom.
+// These run before the brush, light and crop handlers, and discard whatever the first finger started.
+const fingers = new Map();
+let moving = false;
+function abandon() {
+  stroke = null; lightDrag = false; dropCrop?.();
+  state = JSON.parse(history[hi]); controls(); $('#brush').hidden = true; draw();
+}
+const middle = () => { const p = [...fingers.values()]; return [p.reduce((s, q) => s + q[0], 0) / p.length, p.reduce((s, q) => s + q[1], 0) / p.length, p.length > 1 ? Math.hypot(p[0][0] - p[1][0], p[0][1] - p[1][1]) : 0]; };
+addEventListener('pointerdown', e => {
+  if (!base || !e.target.closest?.('#viewport')) return;
+  if (e.isPrimary) { fingers.clear(); moving = false; } // nothing can still be down
+  fingers.set(e.pointerId, [e.clientX, e.clientY]);
+  if (!moving && (fingers.size > 1 || panMode || e.button === 1)) { moving = true; abandon(); }
+  if (moving) { e.preventDefault(); e.stopPropagation(); }
+}, true);
+addEventListener('pointermove', e => {
+  if (!fingers.has(e.pointerId)) return;
+  if (!moving) { fingers.set(e.pointerId, [e.clientX, e.clientY]); return; }
+  e.stopPropagation();
+  const [ax, ay, ad] = middle(); fingers.set(e.pointerId, [e.clientX, e.clientY]); const [bx, by, bd] = middle();
+  panX += bx - ax; panY += by - ay;
+  if (ad > 10 && bd > 10) zoomTo(zoom * bd / ad, bx, by); else layout();
+}, true);
+for (const type of ['pointerup', 'pointercancel']) addEventListener(type, e => {
+  if (!fingers.delete(e.pointerId) || !moving) return;
+  e.stopPropagation(); // the finger left behind must not paint
+  if (!fingers.size) moving = false;
+}, true);
+
+// crop box
+let dropCrop = null;
+const box = $('#cropbox');
+for (const [cx, cy, label] of [[0,0,'nw'],[1,0,'ne'],[0,1,'sw'],[1,1,'se']]) {
+  const i = document.createElement('i'); i.dataset.cx = cx; i.dataset.cy = cy; i.title = label;
+  Object.assign(i.style, {left:cx ? 'auto' : '-22px', right:cx ? '-22px' : 'auto', top:cy ? 'auto' : '-22px', bottom:cy ? '-22px' : 'auto', cursor:label + '-resize'});
+  box.append(i);
+}
+// move (no corner) or resize from a corner by dx,dy in frame fractions
+function dragRect(r, corner, dx, dy) {
+  if (!corner) return {x:clamp(r.x + dx, 0, 1 - r.w), y:clamp(r.y + dy, 0, 1 - r.h), w:r.w, h:r.h};
+  const [cx, cy] = corner, ax = cx ? r.x : r.x + r.w, ay = cy ? r.y : r.y + r.h; // fixed corner
+  const maxW = cx ? 1 - ax : ax, maxH = cy ? 1 - ay : ay;
+  let w = clamp(r.w + (cx ? dx : -dx), .05, maxW), h = clamp(r.h + (cy ? dy : -dy), .05, maxH);
+  const ratio = RATIOS.find(x => x[0] === state.ratio)[1];
+  if (ratio) { const [fw, fh] = frameSize(state), k = ratio * fh / fw; w = Math.min(w, maxH * k); h = w / k; }
+  return {x:cx ? ax : ax - w, y:cy ? ay : ay - h, w, h};
+}
+box.addEventListener('pointerdown', e => {
+  e.preventDefault(); box.focus();
+  const start = {...state.rect}, sx = e.clientX, sy = e.clientY, r = view.getBoundingClientRect();
+  const corner = e.target.dataset.cx !== undefined ? [+e.target.dataset.cx, +e.target.dataset.cy] : null;
+  box.setPointerCapture?.(e.pointerId);
+  const move = ev => { state.rect = dragRect(start, corner, (ev.clientX - sx) / r.width, (ev.clientY - sy) / r.height); layout(); };
+  dropCrop = () => { box.removeEventListener('pointermove', move); box.removeEventListener('pointerup', up); box.removeEventListener('pointercancel', up); dropCrop = null; };
+  const up = () => { dropCrop(); commit(); draw(); };
+  box.addEventListener('pointermove', move); box.addEventListener('pointerup', up); box.addEventListener('pointercancel', up);
+});
+box.addEventListener('keydown', e => {
+  const d = {ArrowLeft:[-1,0], ArrowRight:[1,0], ArrowUp:[0,-1], ArrowDown:[0,1]}[e.key]; if (!d) return;
+  e.preventDefault();
+  state.rect = dragRect(state.rect, e.shiftKey ? [1,1] : null, d[0]*.02, d[1]*.02); commit(); draw();
+});
+new ResizeObserver(() => layout()).observe($('#viewport'));
+
+if (!gl) message("This browser can't run the editor (WebGL 2 is unavailable). Try a recent Safari or Chrome.");
+controls();
+
+window.__editor = {
+  loadBlob, addStroke, undo, redo, exportBlob, renderFull,
+  getState: () => copy(state),
+  getView: () => ({zoom, panX, panY}), zoomTo,
+  setParam(key, value) { if (!base) return; setValue(key, value); commit(); draw(); }
+};
+</script>
+</body>
+</html>

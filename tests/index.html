@@ -1,0 +1,586 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<link rel="icon" href="data:,">
+<title>Photo editor tests</title>
+<style>body{font:14px/1.5 system-ui;margin:16px}iframe{width:1200px;height:800px;border:1px solid #888;display:block}li.pass{color:#076b2c}li.fail{color:#b00020}li.skip{color:#8a5a00}</style>
+</head>
+<body>
+<h1>Photo editor tests</h1>
+<p>Serve the <code>photo-editor</code> folder over http (for example <code>python3 -m http.server</code>) and open <code>/tests/</code>. All images are generated here.</p>
+<p id="summary">Running…</p>
+<ol id="out"></ol>
+<iframe id="app" title="editor under test"></iframe>
+<script>
+'use strict';
+const frame = document.getElementById('app'), results = [], errors = [];
+let W, D, E;
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+function mk(w, h) { const c = document.createElement('canvas'); c.width = w; c.height = h; c.getContext('2d', {willReadFrequently:true}); return c; }
+let seed = 1; const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647;
+// synchronous encoding: canvas.toBlob can stall for seconds in a background tab
+const toBlob = async (c, type = 'image/png', q = .95) => { const s = atob(c.toDataURL(type, q).split(',')[1]), b = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) b[i] = s.charCodeAt(i); return new Blob([b], {type}); };
+// plain grainy "skin-like" surface with a gentle gradient
+function textured(w, h) {
+  const c = mk(w, h), x = c.getContext('2d'), id = x.createImageData(w, h); seed = 7;
+  for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) {
+    const n = (rnd() - .5) * 24, o = (j * w + i) * 4, g = 30 * i / w;
+    id.data[o] = 165 + g + n; id.data[o+1] = 125 + g + n; id.data[o+2] = 105 + g + n; id.data[o+3] = 255;
+  }
+  x.putImageData(id, 0, 0); return c;
+}
+// colourful scene with edges, dark, bright and yellowish areas
+function scene(w, h) {
+  const c = mk(w, h), x = c.getContext('2d');
+  const g = x.createLinearGradient(0, 0, w, h); g.addColorStop(0, '#203a70'); g.addColorStop(.5, '#d9a066'); g.addColorStop(1, '#f4efe0');
+  x.fillStyle = g; x.fillRect(0, 0, w, h); seed = 3;
+  for (let i = 0; i < 90; i++) { x.fillStyle = `hsl(${rnd()*360},${40+rnd()*50}%,${15+rnd()*70}%)`; x.beginPath(); x.arc(rnd()*w, rnd()*h, (.01 + rnd()*.06)*w, 0, 7); x.fill(); }
+  const n = mk(256, 256), nx = n.getContext('2d'), id = nx.createImageData(256, 256);
+  for (let i = 0; i < id.data.length; i += 4) { const v = rnd() * 255; id.data[i] = id.data[i+1] = id.data[i+2] = v; id.data[i+3] = 22; }
+  nx.putImageData(id, 0, 0); x.fillStyle = x.createPattern(n, 'repeat'); x.fillRect(0, 0, w, h);
+  return c;
+}
+// add an EXIF orientation tag to a JPEG, as a phone does
+async function withOrientation(blob, o) {
+  const b = new Uint8Array(await blob.arrayBuffer());
+  const app1 = [0xFF,0xE1,0,34, 69,120,105,102,0,0, 77,77,0,42,0,0,0,8, 0,1, 1,18,0,3,0,0,0,1,0,o,0,0, 0,0,0,0];
+  return new Blob([b.slice(0, 2), new Uint8Array(app1), b.slice(2)], {type:'image/jpeg'});
+}
+async function pixels(src) {
+  if (src instanceof W.Blob || src instanceof Blob) src = await createImageBitmap(src);
+  const c = mk(src.width, src.height), x = c.getContext('2d'); x.drawImage(src, 0, 0);
+  return x.getImageData(0, 0, c.width, c.height);
+}
+// the full-size pixels that exportBlob encodes (file encoding itself is checked in the size, EXIF and 24 MP tests)
+const exportPx = async () => pixels(E.renderFull());
+const view = () => D.getElementById('view');
+const at = (im, x, y) => [...im.data.slice((Math.round(y) * im.width + Math.round(x)) * 4, (Math.round(y) * im.width + Math.round(x)) * 4 + 3)];
+function changed(a, b) {
+  if (a.width !== b.width || a.height !== b.height) return Infinity;
+  let n = 0; for (let i = 0; i < a.data.length; i += 4) if (a.data[i] !== b.data[i] || a.data[i+1] !== b.data[i+1] || a.data[i+2] !== b.data[i+2]) n++;
+  return n;
+}
+const changedAt = (a, b, i) => a.data[i] !== b.data[i] || a.data[i+1] !== b.data[i+1] || a.data[i+2] !== b.data[i+2];
+function diffStats(a, b) {
+  const hist = new Array(256).fill(0); let sum = 0, n = 0;
+  for (let i = 0; i < a.data.length; i += 4) for (let c = 0; c < 3; c++) { const d = Math.abs(a.data[i+c] - b.data[i+c]); hist[d]++; sum += d; n++; }
+  let acc = 0, p99 = 0; while (acc < n * .99) acc += hist[p99++];
+  return {mean:sum / n, p99:p99 - 1};
+}
+function downTo(src, w, h) {
+  let c = src;
+  while (c.width > w * 2) { const n = mk(Math.round(c.width/2), Math.round(c.height/2)), x = n.getContext('2d'); x.imageSmoothingQuality = 'high'; x.drawImage(c, 0, 0, n.width, n.height); c = n; }
+  const o = mk(w, h), x = o.getContext('2d'); x.imageSmoothingQuality = 'high'; x.drawImage(c, 0, 0, w, h); return x.getImageData(0, 0, w, h);
+}
+const segDist = (x, y, pts) => Math.min(...pts.map((a, i) => { const b = pts[Math.min(i+1, pts.length-1)], dx = b[0]-a[0], dy = b[1]-a[1], l = dx*dx+dy*dy, t = l ? Math.max(0, Math.min(1, ((x-a[0])*dx+(y-a[1])*dy)/l)) : 0; return Math.hypot(x-a[0]-t*dx, y-a[1]-t*dy); }));
+function locality(before, after, pts, R) {
+  let inside = 0, outside = 0;
+  for (let y = 0; y < before.height; y++) for (let x = 0; x < before.width; x++) {
+    const i = (y * before.width + x) * 4;
+    if (before.data[i] === after.data[i] && before.data[i+1] === after.data[i+1] && before.data[i+2] === after.data[i+2]) continue;
+    segDist(x + .5, y + .5, pts) <= R ? inside++ : outside++;
+  }
+  return {inside, outside};
+}
+const load = async (c, type, name) => { const ok = await E.loadBlob(await toBlob(c, type), name); if (!ok) throw new Error('load failed'); };
+const tabTo = name => [...D.querySelectorAll('#tabs button')].find(b => b.textContent === name).click();
+function pointer(el, type, fx, fy) {
+  const r = el.getBoundingClientRect();
+  el.dispatchEvent(new W.PointerEvent(type, {bubbles:true, pointerId:1, button:0, clientX:r.left + r.width*fx, clientY:r.top + r.height*fy}));
+}
+const key = (el, k, type = 'keydown', extra = {}) => el.dispatchEvent(new W.KeyboardEvent(type, {key:k, bubbles:true, cancelable:true, ...extra}));
+function assert(c, m) { if (!c) throw new Error(m); }
+
+const tests = [];
+const test = (name, fn) => tests.push([name, fn]);
+
+test('Open → tap filter → Save is 3 actions and downloads a new file', async () => {
+  const file = new W.File([await toBlob(scene(900, 600), 'image/jpeg')], 'holiday.jpg', {type:'image/jpeg'});
+  const dt = new W.DataTransfer(); dt.items.add(file);
+  let got; const orig = W.HTMLAnchorElement.prototype.click;
+  W.HTMLAnchorElement.prototype.click = function () { got = {name:this.download, href:this.href}; };
+  const input = D.getElementById('file'); input.files = dt.files; input.dispatchEvent(new W.Event('change'));   // 1 open (file chosen)
+  for (let i = 0; i < 100 && D.getElementById('save').disabled; i++) await sleep(20);
+  D.querySelector('[data-look=Honey]').click();   // 2
+  D.getElementById('save').click();               // 3
+  for (let i = 0; i < 200 && !got; i++) await sleep(20);
+  W.HTMLAnchorElement.prototype.click = orig;
+  assert(got && got.name === 'holiday-edited.jpg' && got.href.startsWith('blob:'), 'no download');
+  return got.name;
+});
+
+test('Export size equals original (JPEG and PNG); rotate swaps it', async () => {
+  await load(scene(1201, 901), 'image/jpeg', 'a.jpg'); const out = [];
+  for (const t of ['image/jpeg', 'image/png']) { const b = await E.exportBlob(t), p = await pixels(b); assert(b.type === t && p.width === 1201 && p.height === 901, `${t} ${p.width}x${p.height}`); out.push(`${t} ${p.width}x${p.height}`); }
+  E.setParam('straighten', 6); let p = await exportPx(); assert(p.width === 1201 && p.height === 901, 'straighten changed size');
+  E.setParam('rot90', 1); p = await exportPx(); assert(p.width === 901 && p.height === 1201, 'rotate');
+  return out.join(', ') + '; straightened 1201x901; rotated 901x1201';
+});
+
+test('Preview matches export with every effect on (4000×3000)', async () => {
+  await load(scene(4000, 3000), 'image/jpeg', 'b.jpg');
+  E.setParam('filter', 'Matinee'); E.setParam('filterStrength', 80);
+  for (const [k, v] of Object.entries({exposure:15, contrast:20, highlights:-30, shadows:35, warmth:25, saturation:15, sharpness:60, vignette:40})) E.setParam(k, v);
+  E.setParam('light', {x:1500, y:1200, warmth:60, size:40, strength:70, darken:30});
+  const tools = ['spot','smooth','eyes','undereye','shine','teeth'];
+  tools.forEach((t, i) => E.addStroke({tool:t, size:360, strength:90, points: t === 'spot' ? [[800, 700]] : [[600 + i*450, 1500], [900 + i*450, 2100]]}));
+  const res = [];
+  for (const [label, extra] of [['uncropped', {}], ['crop+rotate+straighten', {rot90:1, straighten:7, rect:{x:.1,y:.15,w:.7,h:.6}}]]) {
+    for (const [k, v] of Object.entries(extra)) E.setParam(k, v);
+    tabTo('Filters');
+    const pv = await pixels(view()), full = E.renderFull();
+    const d = diffStats(pv, downTo(full, pv.width, pv.height));
+    res.push(`${label}: preview ${pv.width}x${pv.height} vs export ${full.width}x${full.height}, mean ${d.mean.toFixed(2)}, p99 ${d.p99} (of 255)`);
+    assert(d.mean < 2.5 && d.p99 <= 14, res.join(' | '));
+  }
+  return res.join(' | ');
+});
+
+test('Brush effect has the same strength in preview and full-size export (each tool)', async () => {
+  const c = textured(3200, 2400), x = c.getContext('2d');
+  x.fillStyle = '#5a3a30'; x.beginPath(); x.arc(1600, 1200, 45, 0, 7); x.fill();
+  x.fillStyle = '#e8d69a'; x.fillRect(1650, 1150, 100, 100);
+  await load(c, 'image/png', 'c.png'); const out = [];
+  const before = await pixels(view()), bFull = E.renderFull();
+  const bDown = downTo(bFull, before.width, before.height);
+  for (const tool of ['spot','smooth','eyes','undereye','shine','teeth']) {
+    E.addStroke({tool, size: tool === 'spot' ? 140 : 500, strength:100, points:[[1600, 1200]]});
+    const after = await pixels(view()), aDown = downTo(E.renderFull(), before.width, before.height);
+    let worst = 0, moved = 0;
+    for (let i = 0; i < after.data.length; i++) { const p = after.data[i] - before.data[i], q = aDown.data[i] - bDown.data[i]; worst = Math.max(worst, Math.abs(p - q)); moved = Math.max(moved, Math.abs(p)); }
+    out.push(`${tool} effect up to ${moved}, preview/export gap ${worst}`);
+    assert(moved >= 4 && worst <= 6, out.join('; '));
+    E.undo();
+  }
+  return out.join('; ');
+});
+
+test('EXIF orientation 3, 6, 8 opens and saves upright', async () => {
+  const c = mk(600, 400), x = c.getContext('2d');
+  x.fillStyle = '#00f'; x.fillRect(0, 0, 600, 400); x.fillStyle = '#f00'; x.fillRect(0, 0, 200, 150);   // red = stored top-left
+  const jpg = await toBlob(c, 'image/jpeg'), out = [];
+  for (const [o, w, h, rx, ry] of [[3,600,400,.9,.9],[6,400,600,.9,.1],[8,400,600,.1,.9]]) {
+    assert(await E.loadBlob(await withOrientation(jpg, o), 'p.jpg'), 'load');
+    tabTo('Filters');
+    for (const [label, p] of [['preview', await pixels(view())], ['export', await pixels(await E.exportBlob('image/jpeg'))]]) {
+      const px = at(p, p.width * rx, p.height * ry), opposite = at(p, p.width * (1-rx), p.height * (1-ry));
+      assert(p.width === w && p.height === h && px[0] > 200 && px[2] < 60 && opposite[2] > 200, `o=${o} ${label} ${p.width}x${p.height} ${px}`);
+    }
+    out.push(`o=${o} → ${w}x${h}`);
+  }
+  return out.join(', ');
+});
+
+test('Undo and redo restore exact pixels for every edit type', async () => {
+  const c = textured(480, 360), x = c.getContext('2d');
+  x.fillStyle = '#d8c070'; x.fillRect(200, 140, 90, 90); x.fillStyle = '#401810'; x.beginPath(); x.arc(150, 150, 9, 0, 7); x.fill();
+  x.fillStyle = '#fbeee0'; x.fillRect(170, 170, 30, 30);
+  await load(c, 'image/png', 'u.png');
+  const stroke = (tool, pts, size) => () => E.addStroke({tool, size, strength:100, points:pts});
+  const edits = [
+    ...['exposure','contrast','highlights','shadows','warmth','saturation','sharpness','vignette'].map(k => [k, () => E.setParam(k, 60)]),
+    ['filter', () => E.setParam('filter', 'Cove')], ['filter strength', () => E.setParam('filterStrength', 30), () => E.setParam('filter', 'Charcoal')],
+    ['light', () => E.setParam('light', {x:100, y:100})], ['light move', () => E.setParam('light', {x:380, y:260}), () => E.setParam('light', {x:100, y:100})],
+    ['spot', stroke('spot', [[150,150]], 34)], ...['smooth','eyes','undereye','shine','teeth'].map(t => [t, stroke(t, [[190,185],[260,190]], 90)]),
+    ['rotate', () => E.setParam('rot90', 1)], ['straighten', () => E.setParam('straighten', 8)],
+    ['crop box', () => E.setParam('rect', {x:.2,y:.2,w:.5,h:.5})], ['crop ratio', () => E.setParam('ratio', '1:1')],
+    ['reset', () => D.getElementById('reset').click(), () => E.setParam('exposure', 40)]
+  ];
+  const png = await toBlob(c);
+  for (const [name, apply, setup] of edits) {
+    await E.loadBlob(png, 'u.png'); if (setup) setup();
+    const a = await exportPx(); apply(); const b = await exportPx();
+    assert(changed(a, b) > 0, name + ': edit had no visible effect');
+    D.getElementById('undo').click(); assert(changed(a, await exportPx()) === 0, name + ': undo not exact');
+    D.getElementById('redo').click(); assert(changed(b, await exportPx()) === 0, name + ': redo not exact');
+  }
+  return edits.length + ' edit types: ' + edits.map(e => e[0]).join(', ');
+});
+
+test('Hold to compare shows the untouched original, then returns', async () => {
+  await load(scene(800, 600), 'image/png', 'h.png'); tabTo('Filters');
+  const orig = await pixels(view()), btn = D.getElementById('compare');
+  E.setParam('filter', 'Charcoal'); E.addStroke({tool:'eyes', size:200, strength:100, points:[[400,300]]}); E.setParam('rot90', 1); E.setParam('rect', {x:.1,y:.1,w:.5,h:.5});
+  const edited = await pixels(view());
+  pointer(btn, 'pointerdown', .5, .5); const held = await pixels(view()); pointer(btn, 'pointerup', .5, .5);
+  assert(changed(orig, held) === 0, 'pointer compare differs from original');
+  assert(changed(edited, await pixels(view())) === 0, 'did not return to edit');
+  key(btn, ' '); assert(changed(orig, await pixels(view())) === 0, 'keyboard compare'); key(btn, ' ', 'keyup');
+  return 'pointer and keyboard: 0 pixels differ from original';
+});
+
+test('Every brush changes nothing outside its radius (full-size export)', async () => {
+  const c = textured(900, 700), x = c.getContext('2d');
+  x.fillStyle = '#e0cc88'; x.fillRect(380, 300, 120, 100); x.fillStyle = '#fbeee0'; x.fillRect(300, 330, 60, 60);
+  await load(c, 'image/png', 'l.png'); const before = await exportPx(), out = [];
+  for (const tool of ['spot','smooth','eyes','undereye','shine','teeth']) {
+    const pts = tool === 'spot' ? [[420,350]] : [[320,340],[470,370],[560,450]];
+    E.addStroke({tool, size:110, strength:100, points:pts});
+    const r = locality(before, await exportPx(), pts, 55);
+    out.push(`${tool} ${r.inside} in / ${r.outside} out`);
+    assert(r.inside > 100 && r.outside === 0, out.join(', '));
+    E.undo();
+  }
+  return out.join(', ');
+});
+
+test('Strokes stay on the same photo pixels after rotate, straighten and crop', async () => {
+  await load(textured(900, 700), 'image/png', 'm.png');
+  const before = await exportPx();
+  E.setParam('rot90', 1); E.setParam('straighten', 9); E.setParam('rect', {x:.15,y:.2,w:.7,h:.6});
+  tabTo('Touch up'); D.querySelector('[data-tool=eyes]').click();
+  const pre = await pixels(view());
+  pointer(view(), 'pointerdown', .3, .4); pointer(view(), 'pointerup', .3, .4);   // real tap on the cropped view
+  const post = await pixels(view()), st = E.getState().strokes[0];
+  let sx = 0, sy = 0, n = 0;
+  for (let i = 0; i < post.data.length; i += 4) if (Math.abs(post.data[i] - pre.data[i]) > 8) { sx += (i/4) % post.width; sy += Math.floor(i/4/post.width); n++; }
+  assert(n > 50, 'tap made no change');
+  const off = Math.hypot(sx/n/post.width - .3, sy/n/post.height - .4);
+  assert(off < .01, 'tap landed ' + (off*100).toFixed(1) + '% away from the finger');
+  for (const [k, v] of [['rot90',0],['straighten',0],['rect',{x:0,y:0,w:1,h:1}]]) E.setParam(k, v);
+  const r = locality(before, await exportPx(), st.points, st.size / 2);
+  assert(r.inside > 100 && r.outside === 0, `after undoing geometry ${r.inside} in / ${r.outside} out`);
+  return `tap landed within ${(off*100).toFixed(2)}% of the finger; after removing crop/rotate ${r.inside} pixels in place, ${r.outside} elsewhere`;
+});
+
+test('Spot removal on grainy texture leaves no smear', async () => {
+  const out = [];
+  for (const [sx, sy] of [[400, 300], [60, 60], [720, 520]]) {
+    const c = textured(800, 600), clean = c.getContext('2d').getImageData(0, 0, 800, 600), x = c.getContext('2d');
+    x.fillStyle = '#4a2018'; x.beginPath(); x.arc(sx, sy, 11, 0, 7); x.fill();
+    await load(c, 'image/png', 's.png'); E.addStroke({tool:'spot', size:36, points:[[sx, sy]]});
+    const p = await exportPx();
+    const stats = (im, r0, r1) => { let n = 0, s = 0, s2 = 0, g = 0; for (let y = sy - r1; y <= sy + r1; y++) for (let X = sx - r1; X <= sx + r1; X++) { const d = Math.hypot(X - sx, y - sy); if (d < r0 || d >= r1) continue; const v = at(im, X, y)[1]; s += v; s2 += v*v; g += Math.abs(v - at(im, X+1, y)[1]); n++; } return {mean:s/n, sd:Math.sqrt(s2/n - (s/n)**2), grain:g/n}; };
+    const spot = stats(p, 0, 13), around = stats(p, 20, 34), truth = stats(clean, 0, 13);
+    const m = `(${sx},${sy}) brightness off by ${Math.abs(spot.mean - truth.mean).toFixed(1)}, grain ${(spot.grain / around.grain).toFixed(2)}× of surroundings, spread ${(spot.sd / around.sd).toFixed(2)}×`;
+    out.push(m);
+    assert(Math.abs(spot.mean - truth.mean) < 5 && spot.grain > .7*around.grain && spot.grain < 1.35*around.grain && spot.sd < 1.4*around.sd, out.join('; '));
+  }
+  return out.join('; ');
+});
+
+test('Large export is tiled without seams (5000×1200, sharpened)', async () => {
+  const c = mk(5000, 1200), x = c.getContext('2d'), id = x.createImageData(5000, 1200);   // exact ramp, no dithering
+  for (let i = 0; i < id.data.length; i += 4) { const v = 34 + Math.floor((i/4 % 5000) * 187 / 5000); id.data[i] = id.data[i+1] = id.data[i+2] = v; id.data[i+3] = 255; }
+  x.putImageData(id, 0, 0);
+  await load(c, 'image/png', 't.png'); E.setParam('sharpness', 100);
+  const p = await exportPx(); let worst = 0;
+  for (let y = 5; y < 1195; y += 97) for (let X = 8; X < 4992; X++) worst = Math.max(worst, Math.abs(at(p, X+1, y)[0] - at(p, X, y)[0]));
+  assert(p.width === 5000 && worst <= 2, 'largest step ' + worst);
+  return `largest neighbouring step ${worst} of 255 across tile joins`;
+});
+
+test('24 MP photo (6000×4000): touch up and save', async () => {
+  const big = await toBlob(scene(6000, 4000), 'image/jpeg');
+  let t = performance.now(); assert(await E.loadBlob(big, 'big.jpg'), 'load'); const tl = performance.now() - t;
+  E.setParam('filter', 'Honey'); E.setParam('sharpness', 40);
+  t = performance.now(); E.addStroke({tool:'smooth', size:600, strength:80, points:[[2000,2000],[2600,2100]]}); const ts = performance.now() - t;
+  t = performance.now(); const j = await E.exportBlob('image/jpeg'); const tj = performance.now() - t;
+  const p = await pixels(j); assert(p.width === 6000 && p.height === 4000, `${p.width}x${p.height}`);
+  for (const [fx, fy] of [[.02,.02],[.98,.02],[.5,.5],[.02,.98],[.98,.98]]) assert(at(p, p.width*fx, p.height*fy).some(v => v > 0), 'blank tile');
+  return `saved ${p.width}x${p.height}, ${(j.size/1e6).toFixed(1)} MB JPEG; open ${tl.toFixed(0)} ms, big brush stroke ${ts.toFixed(0)} ms, save ${tj.toFixed(0)} ms`;
+});
+
+test('12 MP preview updates in under 100 ms (median)', async () => {
+  await load(scene(4000, 3000), 'image/jpeg', 'q.jpg'); tabTo('Adjust');
+  const v = view(), flush = () => v.getContext('2d').getImageData(0, 0, 1, 1), run = fn => { const t = performance.now(); fn(); flush(); return performance.now() - t; };
+  const med = a => a.sort((x, y) => x - y)[a.length >> 1];
+  const sliders = [], filters = [];
+  for (let i = 0; i < 24; i++) { const k = ['exposure','contrast','shadows','warmth','sharpness','vignette'][i % 6]; sliders.push(run(() => E.setParam(k, 10 + i))); await sleep(0); }
+  for (const b of [...D.querySelectorAll('#looks button')]) { filters.push(run(() => b.click())); await sleep(0); }
+  const a = med(sliders), b = med(filters);
+  const full = `preview ${v.width}x${v.height}: slider median ${a.toFixed(1)} ms (max ${Math.max(...sliders).toFixed(1)}), filter tap median ${b.toFixed(1)} ms (max ${Math.max(...filters).toFixed(1)})`;
+  E.setParam('rect', {x:.3, y:.3, w:.4, h:.4}); flush();   // tight crop uses a finer preview source
+  const cropped = []; for (let i = 0; i < 16; i++) { cropped.push(run(() => E.setParam('exposure', i))); await sleep(0); }
+  tabTo('Crop'); const straight = []; for (let i = 0; i < 16; i++) { straight.push(run(() => E.setParam('straighten', i / 2))); await sleep(0); }
+  const c = med(cropped), d = med(straight);
+  assert(a < 100 && b < 100 && c < 100 && d < 100, `${a} ${b} ${c} ${d}`);
+  return `${full}, cropped slider ${c.toFixed(1)} ms, straighten ${d.toFixed(1)} ms`;
+});
+
+test('Unreadable file (HEIC bytes) gives a plain message and keeps the photo', async () => {
+  await load(scene(300, 200), 'image/png', 'k.png');
+  const ok = await E.loadBlob(new W.Blob([new Uint8Array([0,0,0,24,102,116,121,112,104,101,105,99,0,0,0,0])], {type:'image/heic'}), 'IMG_1.HEIC');
+  const m = D.getElementById('msg');
+  assert(ok === false && !m.hidden && /HEIC/.test(m.textContent) && m.getBoundingClientRect().height > 0, 'no message');
+  assert((await exportPx()).width === 300, 'previous photo lost');
+  return m.textContent;
+});
+
+test('Touch, light and crop work by pointer and keyboard', async () => {
+  await load(textured(600, 800), 'image/png', 'i.png');
+  tabTo('Touch up'); D.querySelector('[data-tool=spot]').click(); view().focus();
+  key(view(), 'ArrowLeft'); key(view(), 'Enter');
+  assert(E.getState().strokes.length === 1, 'keyboard spot');
+  tabTo('Light'); let a = await pixels(view());
+  pointer(view(), 'pointerdown', .2, .2); pointer(view(), 'pointermove', .7, .6); await sleep(60); pointer(view(), 'pointerup', .7, .6);
+  let L = E.getState().light; assert(L && Math.abs(L.x - 420) < 5 && Math.abs(L.y - 480) < 5, 'light drag ' + JSON.stringify(L));
+  assert(changed(a, await pixels(view())) > 1000, 'light not visible');
+  key(view(), 'ArrowRight'); assert(E.getState().light.x > L.x, 'keyboard light');
+  tabTo('Crop'); const box = D.getElementById('cropbox');
+  [...D.querySelectorAll('#ratios button')].find(b => b.textContent === '4:5').click();
+  let p = await exportPx(); assert(Math.abs(p.width / p.height - .8) < .01, '4:5');
+  const se = box.querySelector('[title=se]'), r = se.getBoundingClientRect();
+  const ev = (el, type, dx) => el.dispatchEvent(new W.PointerEvent(type, {bubbles:true, pointerId:1, clientX:r.x + dx, clientY:r.y + dx}));
+  ev(se, 'pointerdown', 0); ev(box, 'pointermove', -80); ev(box, 'pointerup', -80);
+  const q = await exportPx(); assert(q.width < p.width && Math.abs(q.width / q.height - .8) < .01, 'corner drag keeps ratio');
+  const y0 = E.getState().rect.y; key(box, 'ArrowDown'); assert(E.getState().rect.y > y0, 'keyboard crop');
+  for (const k of ['9:16','16:9','1:1']) { [...D.querySelectorAll('#ratios button')].find(b => b.textContent === k).click(); const s = await exportPx(), [x, y] = k.split(':'); assert(Math.abs(s.width / s.height - x / y) < .01, k); }
+  return 'keyboard spot, light drag + arrows, crop ratios, corner drag, arrow move';
+});
+
+test('Layout at 1200×800 and 375×812: no overflow, targets ≥ 44 px', async () => {
+  await load(scene(900, 1200), 'image/png', 'v.png'); const out = [];
+  for (const [w, h] of [[1200, 800], [375, 812]]) {
+    frame.style.width = w + 'px'; frame.style.height = h + 'px'; await sleep(150);
+    let smallest = 999;
+    for (const t of ['Filters','Adjust','Touch up','Makeup','Light','Crop']) {
+      tabTo(t); await sleep(30);
+      assert(D.documentElement.scrollWidth <= w && D.body.scrollHeight <= h, `${w}: page overflows on ${t}`);
+      for (const el of D.querySelectorAll('button, select, input[type=range], #cropbox i')) {
+        const r = el.getBoundingClientRect(); if (!r.width) continue;
+        smallest = Math.min(smallest, r.width, r.height);
+      }
+      const v = view().getBoundingClientRect(), s = D.getElementById('stage').getBoundingClientRect();
+      assert(v.width > 100 && v.left >= s.left - 1 && v.bottom <= s.bottom + 1, `${w}: photo does not fit on ${t}`);
+    }
+    assert(smallest >= 43.5, `${w}: smallest target ${smallest}`);
+    const s = D.getElementById('stage').getBoundingClientRect(); out.push(`${w}x${h}: photo area ${s.width|0}x${s.height|0}, smallest target ${smallest.toFixed(0)} px`);
+  }
+  frame.style.width = frame.style.height = '';
+  return out.join('; ');
+});
+
+const MK = [['contour','#6b4a3c'], ['blush','#d9566b'], ['lips','#b3202c'], ['brows','#2b2422']];
+const lum = (d, i) => .21 * d[i] + .72 * d[i+1] + .07 * d[i+2];
+// mean colour, and fine grain (neighbour difference), in a square
+function patch(im, cx, cy, r) {
+  let n = 0, c = [0,0,0], grain = 0;
+  for (let y = cy - r; y < cy + r; y++) for (let x = cx - r; x < cx + r; x++) { const i = (y * im.width + x) * 4; for (let k = 0; k < 3; k++) c[k] += im.data[i+k]; grain += Math.abs(lum(im.data, i) - lum(im.data, i + 4)); n++; }
+  return {rgb:c.map(v => v / n), grain:grain / n};
+}
+
+test('Makeup brushes: colour, locality, texture kept', async () => {
+  await load(textured(900, 700), 'image/png', 'mk.png'); const before = await exportPx(), b = patch(before, 450, 350, 25), out = [];
+  for (const [tool, color] of MK) {
+    E.addStroke({tool, size:160, strength:80, color, points:[[420,350],[480,350]]});
+    const after = await exportPx(), a = patch(after, 450, 350, 25), loc = locality(before, after, [[420,350],[480,350]], 80);
+    const d = a.rgb.map((v, i) => v - b.rgb[i]), want = [1,3,5].map(i => parseInt(color.slice(i, i+2), 16));
+    const red = c => c[0] / (c[0] + c[1] + c[2]), grain = a.grain / b.grain;
+    let brighter = 0; for (let i = 0; i < before.data.length; i += 4) if (lum(after.data, i) > lum(before.data, i) + 1) brighter++;
+    out.push(`${tool}: rgb change ${d.map(v => v.toFixed(0))}, grain kept ${(grain*100).toFixed(0)}%, ${loc.outside} outside`);
+    assert(loc.inside > 1000 && loc.outside === 0, out.join('; '));
+    assert(Math.max(...d.map(Math.abs)) > 8, 'colour not visible: ' + out.join('; '));
+    assert(grain > .6 && grain < 1.25, 'texture lost: ' + out.join('; '));
+    if (tool === 'contour') assert(brighter === 0 && d.every(v => v < 0), 'contour must only shade');
+    else if (tool !== 'brows') assert(red(a.rgb) > red(b.rgb) && red(want) > red(b.rgb), 'hue not towards shade: ' + out.join('; '));
+    else assert(d.every(v => v < -8), 'brows not darker');
+    E.undo();
+  }
+  return out.join('; ');
+});
+
+test('Makeup: the chosen colour is the colour painted', async () => {
+  await load(textured(600, 500), 'image/png', 'cc.png'); tabTo('Makeup'); D.querySelector('#makeup [data-tool=lips]').click();
+  const seen = [];
+  for (const i of [1, 4]) {
+    const sw = D.querySelectorAll('#swatches button')[i]; sw.click();
+    pointer(view(), 'pointerdown', .5, .5); pointer(view(), 'pointerup', .5, .5);
+    assert(E.getState().strokes.at(-1).color === sw.dataset.colour, 'stroke colour');
+    seen.push(patch(await exportPx(), 300, 250, 8).rgb); E.undo();
+  }
+  assert(seen[0][0] - seen[0][2] > seen[1][0] - seen[1][2] + 10, 'Red and Berry look alike ' + seen);
+  return `Red → ${seen[0].map(Math.round)}, Berry → ${seen[1].map(Math.round)}`;
+});
+
+test('Makeup: preview matches export', async () => {
+  const c = textured(3200, 2400); await load(c, 'image/png', 'mp.png'); tabTo('Makeup'); const out = [];
+  const before = await pixels(view()), bDown = downTo(E.renderFull(), before.width, before.height);
+  for (const [tool, color] of MK) {
+    E.addStroke({tool, size:500, strength:100, color, points:[[1400,1200],[1800,1200]]});
+    const after = await pixels(view()), aDown = downTo(E.renderFull(), before.width, before.height);
+    let worst = 0, moved = 0;
+    for (let i = 0; i < after.data.length; i++) { const p = after.data[i] - before.data[i], q = aDown.data[i] - bDown.data[i]; worst = Math.max(worst, Math.abs(p - q)); moved = Math.max(moved, Math.abs(p)); }
+    out.push(`${tool} effect ${moved}, gap ${worst}`); assert(moved > 8 && worst <= 6, out.join('; ')); E.undo();
+  }
+  return out.join('; ');
+});
+
+test('Makeup: undo and redo are exact', async () => {
+  await load(textured(480, 360), 'image/png', 'mu.png'); const out = [];
+  for (const [tool, color] of MK) {
+    const a = await exportPx(); E.addStroke({tool, size:100, strength:80, color, points:[[200,180],[260,180]]}); const b = await exportPx();
+    assert(changed(a, b) > 0, tool); D.getElementById('undo').click(); assert(changed(a, await exportPx()) === 0, tool + ' undo');
+    D.getElementById('redo').click(); assert(changed(b, await exportPx()) === 0, tool + ' redo'); out.push(tool);
+  }
+  return out.join(', ');
+});
+
+test('One-tap looks keep touch-ups and crop, and undo in one step', async () => {
+  await load(textured(800, 600), 'image/png', 'o.png'); tabTo('Filters');
+  E.addStroke({tool:'lips', size:120, strength:90, color:'#b3202c', points:[[400,300]]}); E.addStroke({tool:'spot', size:40, points:[[200,200]]});
+  E.setParam('rect', {x:.1,y:.1,w:.8,h:.8}); E.setParam('exposure', 8);
+  const start = E.getState(), a = await exportPx(), seen = [], out = [];
+  for (const btn of [...D.querySelectorAll('#presets button')]) {
+    btn.click(); const s = E.getState(), b = await exportPx();
+    assert(JSON.stringify(s.strokes) === JSON.stringify(start.strokes) && JSON.stringify(s.rect) === JSON.stringify(start.rect), btn.textContent + ' wiped touch-ups or crop');
+    assert(changed(a, b) > 1000 && seen.every(p => changed(p, b) > 1000), btn.textContent + ' no distinct effect'); seen.push(b);
+    const lips = patch(b, 320, 240, 10).rgb; assert(lips[0] - lips[1] > 40, 'lip colour gone');
+    E.setParam('exposure', 30); assert(changed(b, await exportPx()) > 1000, 'not adjustable'); E.undo();
+    E.undo(); assert(changed(a, await exportPx()) === 0 && JSON.stringify(E.getState()) === JSON.stringify(start), btn.textContent + ' not one undo step');
+    E.redo(); assert(changed(b, await exportPx()) === 0, 'redo'); E.undo(); out.push(btn.textContent);
+  }
+  assert(out.length === 4, 'need 4'); return out.join(', ') + ': strokes and crop kept, one undo each';
+});
+
+const vp = () => D.getElementById('viewport').getBoundingClientRect();
+function ptr(el, type, x, y, id = 1, extra = {}) { el.dispatchEvent(new W.PointerEvent(type, {bubbles:true, cancelable:true, pointerId:id, isPrimary:id === 1, button:0, clientX:x, clientY:y, ...extra})); }
+const mid = () => { const r = vp(); return [r.left + r.width/2, r.top + r.height/2]; };
+function zoomAndPan() { // through the real controls
+  D.getElementById('zoomin').click(); D.getElementById('zoomin').click(); D.getElementById('zoomin').click();
+  const [x, y] = mid(); D.getElementById('pan').click();
+  ptr(view(), 'pointerdown', x, y); ptr(view(), 'pointermove', x + 110, y - 70); ptr(view(), 'pointerup', x + 110, y - 70);
+  D.getElementById('pan').click(); return E.getView();
+}
+// image pixel under a screen point, worked out from the canvas box alone (uncropped, unrotated)
+const under = (x, y, W0, H0) => { const r = view().getBoundingClientRect(); return [(x - r.left) / r.width * W0, (y - r.top) / r.height * H0]; };
+
+test('Zoomed and panned: brush lands under the finger (touch-up and makeup)', async () => {
+  const out = [];
+  for (const [t, sel] of [['Touch up','[data-tool=eyes]'], ['Makeup','#makeup [data-tool=blush]']]) {
+    await load(textured(1600, 1200), 'image/png', 'z.png'); tabTo(t); D.querySelector(sel).click();
+    const before = await exportPx(), v = zoomAndPan();
+    assert(v.zoom > 3 && v.panX > 50 && v.panY < -30 && E.getState().strokes.length === 0, 'zoom/pan ' + JSON.stringify(v));
+    const [x, y] = [mid()[0] + 60, mid()[1] + 40], want = under(x, y, 1600, 1200);
+    ptr(view(), 'pointerdown', x, y); ptr(view(), 'pointerup', x, y);
+    const after = await exportPx(); let sx = 0, sy = 0, n = 0;
+    for (let i = 0; i < after.data.length; i += 4) if (changedAt(before, after, i)) { sx += (i/4) % 1600; sy += Math.floor(i/4/1600); n++; }
+    const off = Math.hypot(sx/n - want[0], sy/n - want[1]), st = E.getState().strokes[0];
+    out.push(`${t}: zoom ${v.zoom.toFixed(2)}×, ${off.toFixed(1)} px from the finger, brush ${st.size.toFixed(0)} px`);
+    assert(n > 50 && off < 3, out.join('; '));
+    // the on-screen brush ring is the same size as the paint it leaves
+    ptr(view(), 'pointermove', x, y); const ring = D.getElementById('brush').getBoundingClientRect().width, scale = view().getBoundingClientRect().width / 1600;
+    assert(Math.abs(ring - st.size * scale) < 3, `ring ${ring} vs ${st.size * scale}`);
+  }
+  return out.join('; ');
+});
+
+test('Zoomed and panned: light and crop land correctly', async () => {
+  await load(textured(1600, 1200), 'image/png', 'zl.png'); tabTo('Light'); zoomAndPan();
+  let [x, y] = [mid()[0] - 50, mid()[1] + 30], want = under(x, y, 1600, 1200);
+  ptr(view(), 'pointerdown', x, y); ptr(view(), 'pointerup', x, y);
+  const L = E.getState().light, lerr = Math.hypot(L.x - want[0], L.y - want[1]); assert(lerr < 2, 'light off by ' + lerr);
+  D.getElementById('zoomfit').click(); E.undo(); tabTo('Crop'); D.getElementById('zoomin').click();
+  const box = D.getElementById('cropbox'), se = box.querySelector('[title=se]'), v = view().getBoundingClientRect();
+  [x, y] = [v.right, v.bottom];
+  ptr(se, 'pointerdown', x, y); ptr(box, 'pointermove', x - v.width * .25, y - v.height * .2); ptr(box, 'pointerup', x - v.width * .25, y - v.height * .2);
+  const r = E.getState().rect; assert(Math.abs(r.w - .75) < .005 && Math.abs(r.h - .8) < .005, JSON.stringify(r));
+  const p = await exportPx(); assert(p.width === 1200 && p.height === 960, `${p.width}x${p.height}`);
+  return `light ${lerr.toFixed(2)} px off; corner drag gave ${p.width}x${p.height} as intended`;
+});
+
+test('Zoom never changes the saved file', async () => {
+  await load(scene(2400, 1800), 'image/jpeg', 'zs.jpg'); E.setParam('filter', 'Cove'); E.setParam('sharpness', 50); E.addStroke({tool:'blush', size:300, color:'#d9566b', points:[[900,900]]});
+  const bytes = async t => new Uint8Array(await (await E.exportBlob(t)).arrayBuffer()), out = [], state = JSON.stringify(E.getState());
+  for (const t of ['image/png', 'image/jpeg']) {
+    D.getElementById('zoomfit').click(); await sleep(50); const a = await bytes(t);
+    zoomAndPan(); await sleep(100); const b = await bytes(t), p = await pixels(new Blob([b], {type:t}));
+    assert(a.length === b.length && a.every((v, i) => v === b[i]), t + ' differs when zoomed');
+    assert(p.width === 2400 && p.height === 1800 && JSON.stringify(E.getState()) === state, 'size or edits changed');
+    out.push(`${t}: ${a.length} bytes identical, ${p.width}x${p.height}`);
+  }
+  return out.join('; ');
+});
+
+test('Pinch and pan never leave a stroke, light or crop behind', async () => {
+  await load(textured(1600, 1200), 'image/png', 'pz.png'); const before = await exportPx(), out = [];
+  const pinch = (el) => {
+    const [x, y] = mid();
+    ptr(el, 'pointerdown', x - 40, y, 1); ptr(el, 'pointermove', x - 55, y + 6, 1);   // first finger starts to paint
+    ptr(el, 'pointerdown', x + 40, y, 2);
+    ptr(el, 'pointermove', x - 110, y, 1); ptr(el, 'pointermove', x + 110, y, 2);
+    ptr(el, 'pointerup', x + 110, y, 2); ptr(el, 'pointermove', x - 60, y + 50, 1); ptr(el, 'pointerup', x - 60, y + 50, 1);
+  };
+  for (const [t, el] of [['Touch up', view], ['Makeup', view], ['Light', view], ['Crop', () => D.getElementById('cropbox')]]) {
+    tabTo(t); D.getElementById('zoomfit').click(); const s = JSON.stringify(E.getState()), undoOff = D.getElementById('undo').disabled;
+    pinch(el()); await sleep(40);
+    const z = E.getView().zoom; assert(z > 1.5, t + ' pinch did not zoom ' + z);
+    assert(JSON.stringify(E.getState()) === s && undoOff && D.getElementById('undo').disabled, t + ' pinch left an edit');
+    out.push(`${t} ${z.toFixed(1)}×`);
+  }
+  tabTo('Touch up'); D.getElementById('pan').click();
+  const [x, y] = mid(); ptr(view(), 'pointerdown', x, y); ptr(view(), 'pointermove', x + 90, y); ptr(view(), 'pointerup', x + 90, y);
+  D.getElementById('pan').click();
+  ptr(view(), 'pointerdown', x, y, 1, {button:1}); ptr(view(), 'pointermove', x - 60, y, 1, {button:1}); ptr(view(), 'pointerup', x - 60, y, 1, {button:1});
+  assert(E.getState().strokes.length === 0 && changed(before, await exportPx()) === 0, 'pan painted');
+  ptr(view(), 'pointerdown', x, y); ptr(view(), 'pointerup', x, y); assert(E.getState().strokes.length === 1, 'brush works again after a pinch');
+  return 'pinch zoomed with no edit on ' + out.join(', ') + '; Move and middle-drag painted nothing';
+});
+
+test('Cmd+scroll, scroll and keys zoom and pan on every tab', async () => {
+  await load(textured(1200, 900), 'image/png', 'w.png'); const out = [];
+  for (const t of ['Filters','Adjust','Touch up','Makeup','Light','Crop']) {
+    tabTo(t); D.getElementById('zoomfit').click(); const [x, y] = mid(), stage = D.getElementById('stage');
+    const wheel = o => view().dispatchEvent(new W.WheelEvent('wheel', {bubbles:true, cancelable:true, clientX:x, clientY:y, ...o}));
+    const w0 = view().getBoundingClientRect().width;
+    for (let i = 0; i < 3; i++) wheel({deltaY:-60, metaKey:true});
+    const w1 = view().getBoundingClientRect().width, p0 = E.getView().panX; wheel({deltaX:80});
+    assert(w1 > w0 * 3 && E.getView().panX < p0 && stage, t + ' wheel');
+    key(D.body, '0'); assert(E.getView().zoom === 1, t + ' 0 key'); key(D.body, '+'); assert(E.getView().zoom === 1.5, t + ' + key');
+    D.getElementById('zoomout').click(); assert(E.getView().zoom === 1, t + ' zoom out');
+    out.push(t);
+  }
+  return 'works on ' + out.join(', ');
+});
+
+test('12 MP stays under 100 ms while zoomed', async () => {
+  await load(scene(4000, 3000), 'image/jpeg', 'zq.jpg'); tabTo('Adjust'); E.zoomTo(4); await sleep(80);
+  const flush = () => view().getContext('2d').getImageData(0, 0, 1, 1), t = [];
+  E.setParam('exposure', 1); flush();
+  for (let i = 0; i < 16; i++) { const a = performance.now(); E.setParam(['exposure','contrast','sharpness','warmth'][i%4], 5 + i); flush(); t.push(performance.now() - a); await sleep(0); }
+  t.sort((a, b) => a - b); const m = t[8]; assert(m < 100, m);
+  return `zoomed preview ${view().width}x${view().height}: slider median ${m.toFixed(1)} ms`;
+});
+
+test('No control that moves, slims or resizes a face or body', async () => {
+  const words = [...D.querySelectorAll('button, label, select, h2')].map(e => e.textContent + ' ' + (e.getAttribute('aria-label') || '')).join(' | ');
+  assert(!/slim|reshape|liquif|warp|resize|enlarge|shrink|thin|plump|bigger|smaller|narrow/i.test(words), words);
+  const mk = [...D.querySelectorAll('#makeup button')].map(b => b.textContent).join(', '); assert(mk === 'Contour, Blush, Lips, Brows', mk);
+  return 'no reshaping control; makeup: ' + mk;
+});
+
+test('No network requests, console errors or reshaping tools', async () => {
+  const res = W.performance.getEntriesByType('resource').map(e => e.name).filter(n => !/^(blob|data):/.test(n));
+  assert(res.length === 0, 'requests: ' + res);
+  assert(errors.length === 0, errors.join(' | '));
+  const tools = [...D.querySelectorAll('#tools button')].map(b => b.textContent).join(', ');
+  assert(tools === 'Spot removal, Smooth skin, Brighten eyes, Soften under-eye, Reduce shine, Whiten teeth', tools);
+  return '0 resource requests (CSP also blocks them), 0 errors; tools: ' + tools;
+});
+
+(async () => {
+  await new Promise(r => { frame.onload = r; frame.src = '../index.html?t=' + Date.now(); });
+  W = frame.contentWindow; D = W.document; E = W.__editor;
+  W.addEventListener('error', e => errors.push(e.message));
+  W.addEventListener('unhandledrejection', e => errors.push(String(e.reason)));
+  for (const k of ['error', 'warn']) { const o = W.console[k]; W.console[k] = (...a) => { errors.push(a.join(' ')); o.apply(W.console, a); }; }
+  const only = new URLSearchParams(location.search).get('only');
+  const start = performance.now();
+  for (const [name, fn] of tests) {
+    const li = document.createElement('li'); document.getElementById('out').append(li); li.textContent = name + ' …';
+    if (only && !name.includes(only)) { li.className = 'skip'; li.textContent = 'SKIPPED ' + name; results.push({name, status:'skip'}); continue; }
+    const t = performance.now(); let status = 'pass', detail;
+    try { detail = await fn(); } catch (e) { status = 'fail'; detail = e.message; }
+    results.push({name, status, detail, ms:Math.round(performance.now() - t)});
+    li.className = status; li.textContent = `${status.toUpperCase()} — ${name}: ${detail}`;
+    await sleep(0);
+  }
+  const n = s => results.filter(r => r.status === s).length;
+  const text = `${n('pass')} passed, ${n('fail')} failed, ${n('skip')} skipped of ${tests.length} in ${((performance.now() - start)/1000).toFixed(1)} s`;
+  document.getElementById('summary').textContent = text;
+  window.__results = {summary:text, results};
+})();
+</script>
+</body>
+</html>
