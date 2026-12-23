@@ -84,7 +84,14 @@ function locality(before, after, pts, R) {
   return {inside, outside};
 }
 const load = async (c, type, name) => { const ok = await E.loadBlob(await toBlob(c, type), name); if (!ok) throw new Error('load failed'); };
-const tabTo = name => [...D.querySelectorAll('#tabs button')].find(b => b.textContent === name).click();
+// Round 3 layout: brushes live under Face > Brushes, the light under Adjust > Glow
+const openTab = n => [...D.querySelectorAll('#tabs button')].find(b => b.textContent === n).click();
+const tabTo = name => {
+  if (name === 'Touch up' || name === 'Makeup') { openTab('Face'); D.querySelector('.tobrush').click(); }
+  else if (name === 'Light') { openTab('Adjust'); D.querySelector('#adjchips [data-adj=glow]').click(); }
+  else if (name === 'Adjust') { openTab('Adjust'); D.querySelector('#adjchips [data-adj=exposure]').click(); }
+  else openTab(name);
+};
 function pointer(el, type, fx, fy) {
   const r = el.getBoundingClientRect();
   el.dispatchEvent(new W.PointerEvent(type, {bubbles:true, pointerId:1, button:0, clientX:r.left + r.width*fx, clientY:r.top + r.height*fy}));
@@ -558,6 +565,273 @@ test('No network requests, console errors or reshaping tools', async () => {
   assert(tools === 'Spot removal, Smooth skin, Brighten eyes, Soften under-eye, Reduce shine, Whiten teeth', tools);
   return '0 resource requests (CSP also blocks them), 0 errors; tools: ' + tools;
 });
+
+/* ---------- face finding: the real finder on shaded, drawn faces (no photos of people) ---------- */
+// units: the face is about 200 wide, (0,0) is its middle
+function drawFace(x, cx, cy, size, o = {}) {
+  const E = (a, b, rx, ry, f) => { x.fillStyle = f; x.beginPath(); x.ellipse(a, b, rx, ry, 0, 0, 7); x.fill(); };
+  x.save(); x.translate(cx, cy); x.rotate((o.angle || 0) * Math.PI / 180); x.scale(size / 200, size / 200);
+  const c = k => `rgb(${[205,150,120].map(v => Math.min(255, v * k))})`;
+  E(0,-30,118,135,'#3b2a20'); x.fillStyle = c(.82); x.fillRect(-40,80,80,80);
+  let g = x.createRadialGradient(-15,-25,20,0,0,150); g.addColorStop(0,c(1.12)); g.addColorStop(.6,c(1)); g.addColorStop(1,c(.68)); E(0,0,100,128,g); E(0,-112,92,40,'#3b2a20');
+  for (const d of [-1,1]) {
+    const h = x.createRadialGradient(d*40,-18,4,d*40,-18,34); h.addColorStop(0,'rgba(90,50,35,.55)'); h.addColorStop(1,'rgba(90,50,35,0)'); E(d*40,-18,34,24,h);
+    E(d*39,-16,20,10,'#e6ded8'); E(d*39,-16,9,9,'#4a3020'); E(d*39,-16,4,4,'#0d0806'); E(d*36,-19,2,2,'#fff');
+    x.strokeStyle = '#4a2c22'; x.lineWidth = 3.5; x.beginPath(); x.moveTo(d*60,-16); x.quadraticCurveTo(d*40,-31,d*18,-15); x.stroke();
+    x.lineWidth = 1.5; x.beginPath(); x.moveTo(d*58,-12); x.quadraticCurveTo(d*39,-3,d*20,-12); x.stroke();
+    x.strokeStyle = '#3a261c'; x.lineWidth = 7; x.lineCap = 'round'; x.beginPath(); x.moveTo(d*66,-35); x.quadraticCurveTo(d*42,-48,d*16,-37); x.stroke();
+    E(d*100,5,10,26,c(.85));
+  }
+  g = x.createLinearGradient(-16,0,16,0); g.addColorStop(0,'rgba(120,70,50,.45)'); g.addColorStop(.45,'rgba(255,220,195,.45)'); g.addColorStop(1,'rgba(120,70,50,.45)');
+  x.fillStyle = g; x.beginPath(); x.moveTo(-8,-28); x.lineTo(8,-28); x.lineTo(19,30); x.quadraticCurveTo(0,44,-19,30); x.fill();
+  E(-9,33,5,3.5,'#5a2f22'); E(9,33,5,3.5,'#5a2f22');
+  const shine = x.createRadialGradient(0,-66,2,0,-66,24); shine.addColorStop(0,'rgba(255,240,225,.85)'); shine.addColorStop(1,'rgba(255,240,225,0)'); E(0,-66,24,24,shine);
+  const open = o.open !== false;
+  if (open) { E(0,66,34,14,'#4a1c1c'); x.fillStyle = '#ded3bd'; x.fillRect(-24,57,48,8); }
+  x.fillStyle = '#a8554f'; x.beginPath(); x.moveTo(-38,64); x.quadraticCurveTo(-16,48,0,55); x.quadraticCurveTo(16,48,38,64); x.quadraticCurveTo(0,open ? 52 : 62,-38,64); x.fill();
+  x.fillStyle = '#b9655c'; x.beginPath(); x.moveTo(-38,64); x.quadraticCurveTo(0,open ? 79 : 66,38,64); x.quadraticCurveTo(0,100,-38,64); x.fill();
+  E(0,104,30,10,'rgba(110,60,45,.18)'); x.restore();
+}
+// faces: [cx, cy, size, options]; fine grain is added so that smoothing has something to act on
+function people(w, h, faces) {
+  const c = mk(w, h), x = c.getContext('2d'); x.fillStyle = '#8fa0ae'; x.fillRect(0, 0, w, h);
+  for (const [cx, cy, size, o] of faces) drawFace(x, cx, cy, size, o);
+  const id = x.getImageData(0, 0, w, h); seed = 11;
+  for (let i = 0; i < id.data.length; i += 4) { const n = (rnd() - .5) * 14; id.data[i] += n; id.data[i+1] += n; id.data[i+2] += n; }
+  x.putImageData(id, 0, 0); return c;
+}
+// image pixel -> drawn-face units
+function faceUnits(x, y, [cx, cy, size, o = {}]) { const a = -(o.angle || 0) * Math.PI / 180, dx = x - cx, dy = y - cy, k = 200 / size; return [(dx * Math.cos(a) - dy * Math.sin(a)) * k, (dx * Math.sin(a) + dy * Math.cos(a)) * k]; }
+const until = async (f, ms = 30000) => { const end = performance.now() + ms; while (!f()) { if (performance.now() > end) throw new Error('timed out'); await sleep(50); } };
+const msg = () => D.getElementById('findmsg').textContent;
+async function find() { openTab('Face'); await E.findFaces(); return E.getFaces(); }
+async function loadPeople(w, h, list) { await load(people(w, h, list), 'image/png', 'f.png'); return find(); }
+function setSlider(id, v) { const i = D.getElementById(id); i.value = v; i.dispatchEvent(new W.Event('input')); i.dispatchEvent(new W.Event('change')); }
+const chip = id => D.querySelector(`#facechips [data-face="${id}"]`).click();
+function changedUnits(a, b, f) { const out = []; for (let i = 0; i < a.data.length; i += 4) if (changedAt(a, b, i)) out.push(faceUnits(i/4 % a.width, Math.floor(i/4/a.width), f)); return out; }
+const near = (pts, x, y, r) => pts.filter(p => Math.hypot(p[0] - x, p[1] - y) < r).length;
+const ONE = [450, 450, 440];
+
+test('Face finder loads only after Find faces, then finds a drawn face and says so', async () => {
+  const vendor = () => W.performance.getEntriesByType('resource').filter(e => /vendor/.test(e.name));
+  await load(people(900, 900, [ONE]), 'image/png', 'f.png'); openTab('Face'); tabTo('Touch up'); openTab('Adjust'); openTab('Face'); D.getElementById('toauto').click();
+  assert(vendor().length === 0, 'vendor loaded early: ' + vendor().map(e => e.name));
+  assert(/About 18 MB the first time\. Your photo stays on this device\./.test(D.getElementById('findrow').textContent), 'note');
+  const t = performance.now(); let shown = '';
+  D.getElementById('findfaces').click(); await sleep(0); shown = D.getElementById('findtext').textContent;
+  assert(!D.getElementById('finding').hidden && /face finder/i.test(shown), 'no status while loading');
+  await until(() => /Found|No face|didn't/.test(msg()));
+  assert(msg() === 'Found 1 face.' && D.getElementById('status').textContent === msg() && D.getElementById('status').getAttribute('role') === 'status', msg());
+  const f = E.getFaces()[0], xs = f.pts.map(p => p[0]);
+  assert(f.pts.length >= 468 && Math.abs((Math.min(...xs) + Math.max(...xs)) / 2 - 450) < 20, 'landmarks not in image coordinates');
+  return `${f.pts.length} real landmarks, ${((performance.now() - t)/1000).toFixed(1)} s; first status "${shown}"`;
+});
+
+test('Group photo: small faces found by tiles, merged and numbered left to right', async () => {
+  const list = [[2750,620,130], [330,560,120], [1180,900,115,{angle:12}], [1900,480,140], [820,1500,110], [2300,1450,420]];
+  const faces = await loadPeople(3200, 2000, list), want = [...list].sort((a, b) => a[0] - b[0]);
+  assert(faces.length === want.length, `found ${faces.length} of ${want.length}`);
+  faces.forEach((f, i) => { const c = f.pts[1]; assert(Math.hypot(c[0] - want[i][0], c[1] - want[i][1]) < want[i][2] * .4, `face ${i+1} in wrong place`); });
+  assert(msg() === `Found ${list.length} faces.` && !/all faces/i.test(D.body.innerText), msg());
+  assert([...D.querySelectorAll('#facechips button')].map(b => b.textContent).join() === 'All,1,2,3,4,5,6', 'chips');
+  return `${faces.length} of ${list.length} drawn faces (smallest 110 px wide in 3200×2000), in order`;
+});
+
+test('No face: plain message and the brushes still work', async () => {
+  await load(scene(900, 600), 'image/png', 'n.png'); await find();
+  assert(msg() === 'No face found. You can still use the brushes.' && D.getElementById('status').textContent === msg(), msg());
+  tabTo('Touch up'); D.querySelector('[data-tool=eyes]').click(); pointer(view(), 'pointerdown', .5, .5); pointer(view(), 'pointerup', .5, .5);
+  assert(E.getState().strokes.length === 1, 'brush'); return msg();
+});
+
+test('Areas follow the face at any angle; skin leaves out eyes, brows, lips and nostrils', async () => {
+  const out = [];
+  for (const angle of [0, 24, -17]) {
+    const f = [450, 450, 440, {angle}]; assert((await loadPeople(900, 900, [f])).length === 1, 'not found at ' + angle);
+    const base = await exportPx();
+    const only = async key => { D.querySelector(`#facekeys [data-key=${key}]`).click(); setSlider('face-' + key, 100); const p = changedUnits(base, await exportPx(), f); E.undo(); assert(p.length > 100, `${key} did nothing at ${angle}`); return p; };
+    for (const key of ['smooth', 'shine']) {
+      const p = await only(key), hits = {eyes:near(p,-39,-16,9) + near(p,39,-16,9), brows:near(p,-42,-43,3) + near(p,42,-43,3), lips:near(p,0,77,4), nostrils:near(p,-9,33,3) + near(p,9,33,3), hair:near(p,0,-125,14), background:p.filter(q => Math.hypot(q[0]/100, q[1]/128) > 1.02).length};
+      assert(Object.values(hits).every(n => n === 0), `${key} at ${angle}: ${JSON.stringify(hits)}`);
+      if (key === 'smooth') assert(near(p,-55,30,10) > 100 && near(p,55,30,10) > 100, 'cheeks untouched');
+    }
+    const inside = (p, test, key) => { const bad = p.filter(q => !test(q[0], q[1])).length; assert(bad === 0, `${key} at ${angle}: ${bad} of ${p.length} pixels outside its area`); };
+    inside(await only('eyes'), (x, y) => Math.abs(Math.abs(x) - 39) < 30 && Math.abs(y + 16) < 18, 'eyes');
+    inside(await only('undereye'), (x, y) => Math.abs(Math.abs(x) - 39) < 34 && y > -12 && y < 24, 'undereye');
+    inside(await only('teeth'), (x, y) => Math.abs(x) < 36 && y > 50 && y < 82, 'teeth');
+    inside(await only('lips'), (x, y) => Math.abs(x) < 46 && y > 44 && y < 92, 'lips');
+    inside(await only('brows'), (x, y) => Math.abs(Math.abs(x) - 41) < 42 && y > -58 && y < -22, 'brows');
+    inside(await only('blush'), (x, y) => Math.abs(Math.abs(x) - 55) < 40 && y > -12 && y < 66, 'blush');
+    out.push(angle + '°');
+  }
+  return 'all 8 areas stay on their features at ' + out.join(', ');
+});
+
+test('Teeth only when the mouth is open', async () => {
+  const f = [450, 450, 440, {open:false}]; await loadPeople(900, 900, [f]); const a = await exportPx();
+  assert(D.getElementById('face-teeth').disabled, 'teeth slider enabled'); E.autoTouch();
+  assert(!E.getState().face[0].v.teeth, 'teeth set'); const b = await exportPx();
+  E.undo(); setSlider('face-teeth', 100); assert(changed(a, await exportPx()) === 0, 'closed mouth whitened');
+  assert(changed(a, b) > 100, 'auto did nothing else'); return 'closed mouth: slider off, 0 teeth pixels';
+});
+
+test('Auto touch-up: every face, no makeup, one undo step', async () => {
+  const list = [[300,400,240], [800,420,230], [1300,400,250]]; assert((await loadPeople(1600, 800, list)).length === 3, 'faces');
+  const a = await exportPx(); D.getElementById('autofix').click(); assert(/Touching up/.test(D.getElementById('findtext').textContent), 'no status'); await until(() => !D.getElementById('undo').disabled); const s = E.getState(), b = await exportPx();
+  const per = list.map(f => changedUnits(a, b, f).filter(p => Math.hypot(p[0]/100, p[1]/128) < 1).length);
+  assert(per.every(n => n > 500), 'a face was skipped ' + per);
+  assert(s.strokes.length === 0 && Object.values(s.face).every(x => !x.v.lips && !x.v.blush && !x.v.brows), 'makeup added');
+  D.getElementById('undo').click(); assert(changed(a, await exportPx()) === 0 && D.getElementById('undo').disabled, 'not one step');
+  D.getElementById('redo').click(); assert(changed(b, await exportPx()) === 0, 'redo');
+  return `changed pixels per face ${per.join(', ')}; one undo restored all`;
+});
+
+test('All shows Mixed; one face changes only that face; colours and undo work', async () => {
+  const list = [[300,400,240], [800,420,230]]; await loadPeople(1100, 800, list); const a = await exportPx();
+  chip(1); setSlider('face-smooth', 80); let b = await exportPx();
+  assert(changedUnits(a, b, list[0]).every(p => Math.abs(p[0]) > 200) && changed(a, b) > 500, 'face 1 changed too');
+  chip('all'); const row = D.querySelector('[data-slider=face-smooth]');
+  assert(row.querySelector('output').textContent === 'Mixed' && row.querySelector('input').getAttribute('aria-valuetext') === 'Mixed', 'no Mixed');
+  setSlider('face-smooth', 50); assert(E.getState().face[0].v.smooth === 50 && E.getState().face[1].v.smooth === 50 && row.querySelector('output').textContent === '50', 'All did not set both');
+  E.undo(); E.undo(); assert(changed(a, await exportPx()) === 0, 'undo');
+  chip(0); D.querySelector('#facekeys [data-key=lips]').click(); const sw = () => D.querySelectorAll('#faceswatches button');
+  sw()[1].click(); const red = await exportPx(); sw()[5].click(); const plum = await exportPx();
+  const lip = im => patch(im, 300, 400 + 92, 4).rgb; assert(lip(red)[0] - lip(red)[2] > lip(plum)[0] - lip(plum)[2] + 10, `${lip(red)} ${lip(plum)}`);
+  return 'Mixed shown; face 2 alone changed; lip colour follows the swatch';
+});
+
+test('Face edits: preview matches export, and stay put after rotate, straighten and crop', async () => {
+  const list = [[900,1000,620], [2200,1050,560,{angle:15}]]; assert((await loadPeople(3200, 2200, list)).length === 2, 'faces');
+  openTab('Filters'); const p0 = await pixels(view()), e0 = E.renderFull(), plain = await exportPx();
+  E.autoTouch(); for (const i of [0,1]) { chip(i); for (const k of ['lips','blush','brows']) setSlider('face-' + k, 80); }
+  openTab('Filters'); const p1 = await pixels(view()), e1 = E.renderFull(), d0 = downTo(e0, p0.width, p0.height), d1 = downTo(e1, p0.width, p0.height);
+  let worst = 0, moved = 0; for (let i = 0; i < p0.data.length; i++) { const a = p1.data[i] - p0.data[i], b = d1.data[i] - d0.data[i]; worst = Math.max(worst, Math.abs(a - b)); moved = Math.max(moved, Math.abs(a)); }
+  assert(moved > 20 && worst <= 6, `effect ${moved}, gap ${worst}`);
+  const flat = await exportPx(), saved = E.getState();
+  E.setParam('rot90', 1); E.setParam('straighten', 7); E.setParam('rect', {x:.1,y:.15,w:.7,h:.6}); openTab('Filters');
+  const pv = await pixels(view()), full = E.renderFull(), d = diffStats(pv, downTo(full, pv.width, pv.height));
+  assert(d.mean < 2.5 && d.p99 <= 14, `cropped preview mean ${d.mean} p99 ${d.p99}`);
+  for (const [k, v] of [['rot90',0],['straighten',0],['rect',{x:0,y:0,w:1,h:1}]]) E.setParam(k, v);
+  assert(changed(flat, await exportPx()) === 0 && JSON.stringify(E.getState().face) === JSON.stringify(saved.face), 'edits moved');
+  return `preview/export gap ${worst} of 255 (effect ${moved}); cropped+rotated mean ${d.mean.toFixed(2)}, p99 ${d.p99}`;
+});
+
+test('A photo turned upright by the user is searched that way up', async () => {
+  await load(people(900, 900, [[450,450,440,{angle:-90}]]), 'image/png', 'side.png'); E.setParam('rot90', 1);
+  const faces = await find(); assert(faces.length === 1, 'found ' + faces.length);
+  const eyes = [33, 263].map(i => faces[0].pts[i]); assert(Math.abs(eyes[0][0] - eyes[1][0]) < 30 && eyes[0][0] < 450, 'landmarks not mapped back: ' + eyes);
+  return 'found after Rotate, landmarks mapped back to the original';
+});
+
+test('Fix area: Add and Erase change the chosen area only, and are shown', async () => {
+  const f = ONE; await loadPeople(900, 900, [f]); const a = await exportPx();
+  D.querySelector('#facekeys [data-key=undereye]').click(); setSlider('face-undereye', 100); const b = await exportPx();
+  D.getElementById('fixarea').click(); const over = D.getElementById('maskview');
+  const lit = () => { const d = over.getContext('2d').getImageData(0, 0, over.width, over.height).data; let n = 0; for (let i = 3; i < d.length; i += 4) if (d[i] > 20) n++; return n; };
+  assert(!over.hidden && lit() > 1000, 'area not shown'); const n0 = lit();
+  const tap = (x, y) => { pointer(view(), 'pointerdown', x/900, y/900); pointer(view(), 'pointerup', x/900, y/900); };
+  D.getElementById('fixerase').click(); tap(364, 455); const c = await exportPx(), n1 = lit();
+  const differ = (p, q, x, y) => { let n = 0; for (let j = -2; j <= 2; j++) for (let i = -2; i <= 2; i++) if (changedAt(p, q, ((y + j) * p.width + x + i) * 4)) n++; return n; };
+  assert(differ(a, b, 364, 455) > 5 && differ(a, c, 364, 455) === 0 && n1 < n0, `erase ${differ(a, b, 364, 455)} ${differ(a, c, 364, 455)} ${n0} ${n1}`);
+  assert(differ(a, b, 536, 455) > 5 && differ(b, c, 536, 455) === 0, `other eye changed ${differ(a, b, 536, 455)} ${differ(b, c, 536, 455)}`);
+  D.getElementById('fixadd').click(); tap(120, 120); assert(lit() > n1, 'add not shown');
+  view().focus(); key(view(), 'Enter'); assert(E.getState().face[0].fix.undereye.length === 3, 'keyboard fix');
+  E.undo(); E.undo(); E.undo(); D.getElementById('fixdone').click(); assert(changed(b, await exportPx()) === 0 && over.hidden, 'undo');
+  return `erase cleared one under-eye only; shown area ${n0} → ${n1} pixels; keyboard works`;
+});
+
+test('Face edits change colour only: nothing moves or changes size', async () => {
+  const list = [ONE]; await loadPeople(900, 900, list); const before = E.getFaces()[0].pts;
+  E.autoTouch(); for (const k of ['lips','blush','brows']) setSlider('face-' + k, 100);
+  const out = E.renderFull(), copy = mk(900, 900); copy.getContext('2d').drawImage(out, 0, 0);
+  await load(copy, 'image/png', 'after.png'); const after = (await find())[0].pts;
+  const moved = before.map((p, i) => Math.hypot(p[0] - after[i][0], p[1] - after[i][1]) / 440), mean = moved.reduce((a, b) => a + b) / moved.length;
+  assert(mean < .01 && Math.max(...moved) < .04, `${mean} ${Math.max(...moved)}`);
+  return `landmarks re-found on the result: mean shift ${(mean*100).toFixed(2)}% of face width, max ${(Math.max(...moved)*100).toFixed(2)}%`;
+});
+
+test('MediaPipe usage logging is blocked and nothing leaves this site', async () => {
+  await loadPeople(900, 900, [ONE]); const n = E.blockedRequests.length; E.closeFinder(); await sleep(300);
+  const tried = E.blockedRequests.slice(n);
+  assert(E.blockedRequests.some(u => u.startsWith('https://odml.pa.googleapis.com/')), 'MediaPipe did not try, so nothing was shown');
+  // the page's own content policy, without the in-page guard (XHR does not pass through it)
+  const hit = new Promise(r => D.addEventListener('securitypolicyviolation', e => r(e), {once:true}));
+  const x = new W.XMLHttpRequest(); let failed = false; x.onerror = () => failed = true;
+  try { x.open('POST', 'https://odml.pa.googleapis.com/v1/log'); x.send('x'); } catch (e) { failed = true; }
+  const v = await Promise.race([hit, sleep(3000)]); await sleep(100);
+  assert(v && v.effectiveDirective === 'connect-src' && /odml\.pa\.googleapis/.test(v.blockedURI) && failed, 'policy did not block');
+  const other = W.performance.getEntriesByType('resource').map(e => e.name).filter(u => !/^(blob|data):/.test(u) && new URL(u).origin !== location.origin && x.status);
+  assert(other.length === 0, other);
+  return `MediaPipe tried ${E.blockedRequests.length} time(s), stopped; policy refused a direct request (connect-src)`;
+});
+
+test('Load failure, Cancel and double-click messages are plain; brushes stay usable', async () => {
+  E.closeFinder(); await load(people(900, 900, [ONE]), 'image/png', 'f.png');
+  const good = E.hooks.vendor; E.hooks.vendor = 'nowhere/'; await find();
+  assert(msg() === "The face finder didn't load. Try again.", msg()); const out = [msg()]; E.hooks.vendor = good;
+  openTab('Face'); D.getElementById('findfaces').click(); D.getElementById('cancelfind').click();
+  await sleep(1500); assert(E.getFaces().length === 0 && D.getElementById('finding').hidden && !D.getElementById('findfaces').disabled, 'cancel');
+  tabTo('Touch up'); D.querySelector('[data-tool=spot]').click(); pointer(view(), 'pointerdown', .2, .2); pointer(view(), 'pointerup', .2, .2); assert(E.getState().strokes.length === 1, 'brush after cancel'); D.getElementById('toauto').click();
+  E.hooks.protocol = 'file:'; await find(); E.hooks.protocol = location.protocol;
+  assert(msg() === 'Finding faces works in the web version. The brushes work here.', msg()); out.push(msg());
+  assert((await find()).length === 1, 'try again after failure');
+  return out.join(' | ') + ' | Cancel worked';
+});
+
+test('Phone flow at 375×812: open → Face → Find → Auto → Save, photo at least 480 px tall', async () => {
+  frame.style.width = '375px'; frame.style.height = '812px';
+  try {
+    openTab('Filters'); await load(people(900, 1200, [[450,600,520]]), 'image/png', 'phone.png'); await sleep(200);
+    openTab('Face'); D.getElementById('findfaces').click(); await until(() => E.getFaces().length);
+    await sleep(200); const h1 = view().getBoundingClientRect().height; D.getElementById('autofix').click(); await until(() => !D.getElementById('undo').disabled); await sleep(100);
+    const h = view().getBoundingClientRect().height;
+    let got; const orig = W.HTMLAnchorElement.prototype.click; W.HTMLAnchorElement.prototype.click = function () { got = this.download; };
+    D.getElementById('save').click(); await until(() => got); W.HTMLAnchorElement.prototype.click = orig;
+    const bar = D.getElementById('zoombar').getBoundingClientRect(), v = view().getBoundingClientRect();
+    assert(h >= 479.5 && h1 >= 479.5 && got === 'phone-edited.jpg' && v.bottom <= bar.top + 1, `photo ${h1}/${h}, ${got}`);
+    return `photo ${Math.round(v.width)}×${h.toFixed(0)} px; saved ${got}`;
+  } finally { frame.style.width = frame.style.height = ''; }
+});
+
+test('320 px, landscape phone and 200% zoom: no sideways scroll, nothing cut off, 44 px targets, visible focus', async () => {
+  await loadPeople(1100, 800, [[300,400,240], [800,420,230]]); const out = [];
+  const states = [() => openTab('Filters'), () => { openTab('Face'); D.getElementById('toauto').click(); }, () => D.querySelector('#facekeys [data-key=lips]').click(), () => D.getElementById('fixarea').click(), () => { D.getElementById('fixdone').click(); tabTo('Makeup'); D.querySelector('#makeup [data-tool=lips]').click(); }, () => tabTo('Adjust'), () => tabTo('Light'), () => openTab('Crop')];
+  try {
+    for (const [w, h, label] of [[320,700,'320 wide'], [812,375,'landscape'], [600,400,'200% of 1200×800'], [375,812,'phone'], [1200,800,'computer']]) {
+      frame.style.width = w + 'px'; frame.style.height = h + 'px'; await sleep(200);
+      let smallest = 999;
+      for (const go of states) {
+        go(); await sleep(30);
+        assert(D.documentElement.scrollWidth <= w && D.body.scrollWidth <= w, `${label}: sideways scroll`);
+        for (const el of D.querySelectorAll('button, select, input[type=range]')) {
+          const r = el.getBoundingClientRect(); if (!r.width) continue;
+          smallest = Math.min(smallest, r.width, r.height);
+          if (el.tagName === 'BUTTON') assert(el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight <= el.clientHeight + 1 || el.closest('#looks'), `${label}: text cut in "${el.textContent}" ${el.scrollWidth}/${el.clientWidth} ${el.scrollHeight}/${el.clientHeight}`);
+        }
+        const v = view().getBoundingClientRect(); assert(v.height > 100 && v.width > 100, `${label}: photo ${v.width}×${v.height}`);
+      }
+      assert(smallest >= 43.5, `${label}: target ${smallest}`); out.push(`${label} ok`);
+    }
+  } finally { frame.style.width = frame.style.height = ''; }
+  // a script cannot press Tab, so check the rule itself: a solid outline on keyboard focus, never removed
+  const rules = [...D.styleSheets[0].cssRules].filter(r => r.selectorText);
+  assert(rules.some(r => r.selectorText === ':focus-visible' && /outline: 3px solid/.test(r.style.cssText)), 'no focus ring rule');
+  assert(!rules.some(r => /outline: (none|0)/.test(r.style.cssText)), 'outline removed somewhere');
+  return out.join(', ') + '; 3 px focus ring rule, never removed';
+});
+
+test('Faces on 12 MP and 24 MP: slider time, full-size save', async () => {
+  await loadPeople(4000, 3000, [[2000,1500,1500]]); E.autoTouch(); openTab('Face');
+  const flush = () => view().getContext('2d').getImageData(0, 0, 1, 1), t = [];
+  for (let i = 0; i < 9; i++) { const a = performance.now(); setSlider('face-smooth', 30 + i * 5); E.renderNow(); flush(); t.push(performance.now() - a); }
+  t.sort((a, b) => a - b); const m = t[4];
+  await loadPeople(6000, 4000, [[1500,2000,1400], [4300,2000,1400]]); let s = performance.now(); E.autoTouch(); const ta = performance.now() - s;
+  s = performance.now(); const j = await E.exportBlob('image/jpeg'); const tj = performance.now() - s, p = await createImageBitmap(j);
+  assert(p.width === 6000 && p.height === 4000 && m < 400, `${m}`);
+  return `12 MP, one very large face: smooth slider median ${m.toFixed(0)} ms; 24 MP: auto touch-up ${ta.toFixed(0)} ms, save ${tj.toFixed(0)} ms`;
+});
+
+test('No console errors after all the face work', async () => { assert(errors.length === 0, errors.join(' | ')); return '0 errors'; });
 
 (async () => {
   await new Promise(r => { frame.onload = r; frame.src = '../index.html?t=' + Date.now(); });

@@ -5,12 +5,16 @@ A simple photo editor that runs entirely in your browser. Photos are never uploa
 - 12 filters and 4 one-tap looks
 - Touch-ups: spots, skin, eyes, under-eyes, shine, teeth
 - Makeup: contour, blush, lips, brows
-- Light effect, adjustments, crop, rotate, zoom
+- Face finding (up to 30 faces) with one-tap touch-up and per-face fixes; no reshaping
+- Glow effect, adjustments, crop, rotate, zoom
 - Undo, compare, and full-size JPEG or PNG export
 
 ## Run it
 
 Open `index.html` in a browser. There is nothing to install or build.
+
+Face finding needs the web version (for example Vercel, or `python3 -m http.server`): it downloads about 18 MB from `vendor/` when you first press Find faces. Opened by double-click, everything else works.
+The files in `vendor/` are cached for a year and requested with `?v=1.5.0`; change that version in `index.html` if you replace them.
 
 ## Deploy to Vercel
 

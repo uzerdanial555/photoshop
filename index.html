@@ -2,61 +2,110 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src blob: data:">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; connect-src 'self'; style-src 'unsafe-inline'; img-src blob: data:">
 <link rel="icon" href="data:,">
 <title>Photo editor</title>
 <style>
-:root{--bg:#131416;--panel:#1c1e21;--line:#34373c;--text:#f1efea;--dim:#b5b2ab;--accent:#f2b36b}
+:root{--booth:#C6C9CB;--sheet:#F5F6F6;--ink:#1A1D20;--muted:#4A5156;--line:#5C646A;--marker:#FFD21F;--alert:#A3211B;
+ --ring:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100' preserveAspectRatio='none'%3E%3Cpath d='M55 6C83 7 96 27 94 52S76 95 47 93 6 74 7 47 27 7 62 10' fill='none' stroke='%231A1D20' stroke-width='8' stroke-linecap='round' vector-effect='non-scaling-stroke'/%3E%3Cpath d='M55 6C83 7 96 27 94 52S76 95 47 93 6 74 7 47 27 7 62 10' fill='none' stroke='%23FFD21F' stroke-width='4' stroke-linecap='round' vector-effect='non-scaling-stroke'/%3E%3C/svg%3E")}
 *{box-sizing:border-box}
 [hidden]{display:none!important}
-html,body{margin:0;height:100%;overflow:hidden;background:var(--bg);color:var(--text);font:15px/1.4 system-ui,-apple-system,sans-serif}
-body{display:flex;flex-direction:column;height:100dvh}
-button,select{min-height:44px;min-width:44px;padding:0 14px;border:1px solid var(--line);border-radius:10px;background:var(--panel);color:var(--text);font:inherit;cursor:pointer}
-button:hover:not(:disabled){border-color:#6a6e75}
-button:disabled{opacity:.4;cursor:default}
-button[aria-pressed=true],button[aria-selected=true]{background:var(--accent);border-color:var(--accent);color:#1b1206;font-weight:600}
-.primary{background:var(--accent);border-color:var(--accent);color:#1b1206;font-weight:600}
-:focus-visible{outline:3px solid #7cc4ff;outline-offset:2px}
-header{display:flex;flex-wrap:wrap;gap:6px;padding:8px;border-bottom:1px solid var(--line)}
+html,body{margin:0;height:100%;overflow:hidden;background:var(--booth);color:var(--ink)}
+body{display:flex;flex-direction:column;height:100dvh;font:1rem/1.35 "Avenir Next",Avenir,"Segoe UI Variable Text",system-ui,sans-serif}
+button,select{min-height:44px;min-width:44px;padding:0 .75rem;border:1px solid var(--line);border-radius:8px;background:var(--sheet);color:var(--ink);font:inherit;cursor:pointer}
+button:hover:not(:disabled){background:#fff}
+button:disabled{opacity:.5;cursor:default}
+button[aria-pressed=true]{background:var(--marker);border:2px solid var(--ink);font-weight:600}
+.primary{background:var(--ink);border-color:var(--ink);color:var(--sheet);font-weight:600}
+.primary:hover:not(:disabled){background:#000}
+:focus-visible{outline:3px solid var(--ink);outline-offset:2px;box-shadow:0 0 0 2px var(--sheet)}
+#view:focus-visible,#cropbox:focus-visible{outline:3px solid var(--ink);box-shadow:0 0 0 6px var(--sheet)}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+header{display:flex;gap:6px;padding:4px 8px;background:var(--sheet);border-bottom:1px solid var(--line);align-items:center;flex-wrap:wrap}
 header .gap{flex:1}
+#menuwrap,#menu{display:contents}
+#more,#keys{display:none}
 main{flex:1;min-height:0;display:flex}
 #stage{flex:1;min-width:0;min-height:0;position:relative;display:flex;flex-direction:column;touch-action:none}
 #viewport{flex:1;min-height:0;display:flex;align-items:center;justify-content:center;overflow:hidden}
-#zoombar{display:flex;justify-content:center;gap:6px;padding:4px}
+#zoombar{display:flex;flex-wrap:wrap;justify-content:center;gap:6px;padding:1px 4px}
+#zoombar button{padding:0 .5rem}
 #stage.panning,#stage.panning *{cursor:grab!important}
 #wrap{position:relative;line-height:0;flex:none}
-#view{display:block;touch-action:none;box-shadow:0 8px 40px #0008}
+#view{display:block;touch-action:none}
+#maskview,#rings{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.ring{position:absolute;background:var(--ring) center/100% 100% no-repeat}
+.ring b{position:absolute;left:50%;top:0;transform:translate(-50%,-60%);font:600 .875rem/1.2 system-ui;background:var(--marker);border:1.5px solid var(--ink);border-radius:9px;padding:0 .35em}
 #brush{position:absolute;border:2px solid #fff;box-shadow:0 0 0 1px #000a;border-radius:50%;pointer-events:none;transform:translate(-50%,-50%)}
 #cropbox{position:absolute;border:2px solid #fff;box-shadow:0 0 0 2000px #0009;cursor:move;touch-action:none}
 #cropbox i{position:absolute;width:44px;height:44px}
-#cropbox i::after{content:"";position:absolute;inset:14px;background:#fff;border-radius:50%;box-shadow:0 0 0 1px #000}
-#empty{text-align:center;padding:20px;color:var(--dim)}
-#msg{position:absolute;left:8px;right:8px;top:8px;margin:auto;max-width:520px;padding:12px 16px;border-radius:10px;background:#3b2320;border:1px solid #c9776a;z-index:5;line-height:1.4}
-aside{width:340px;display:flex;flex-direction:column;background:var(--panel);border-left:1px solid var(--line);min-height:0}
-nav{display:flex;gap:3px;padding:8px 6px}
-nav button{flex:1 0 auto;min-width:44px;padding:0 3px;font-size:13px;white-space:nowrap}
-#panels{flex:1;min-height:0;overflow:auto;padding:4px 12px 16px}
-label{display:block;margin:6px 0}
-label span{display:flex;justify-content:space-between}
-output{color:var(--dim)}
-input[type=range]{width:100%;height:44px;margin:0;accent-color:var(--accent)}
-.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
-.four{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
-.four button{padding:0 2px;white-space:nowrap;font-size:14px}
-h2{font-size:14px;font-weight:600;margin:4px 0 8px}
-#swatches{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0 4px}
-#swatches button{width:44px;height:44px;padding:0;border-radius:50%;border:2px solid #fff6}
-#swatches button[aria-pressed=true]{outline:3px solid var(--accent);outline-offset:2px}
-#looks button{padding:4px;display:flex;flex-direction:column;align-items:center;gap:2px;font-size:13px;min-width:0}
-#looks canvas{width:100%;aspect-ratio:1;border-radius:6px}
-p.note{color:var(--dim);margin:8px 0;font-size:14px}
-@media (max-width:760px){
+#cropbox i::after{content:"";position:absolute;inset:14px;background:var(--marker);border:2px solid var(--ink);border-radius:50%}
+#empty{text-align:center;padding:20px}
+#msg,#finding{position:absolute;left:8px;right:8px;top:8px;margin:auto;max-width:520px;padding:8px 12px;border-radius:8px;background:var(--sheet);border:2px solid var(--alert);color:var(--alert);z-index:5}
+#finding{display:flex;gap:8px;align-items:center;justify-content:space-between;border-color:var(--ink);color:var(--ink);z-index:4}
+aside{width:340px;display:flex;flex-direction:column;background:var(--sheet);border-left:1px solid var(--line);min-height:0}
+nav{display:grid;grid-template-columns:repeat(4,1fr);gap:2px;padding:4px}
+nav button{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;padding:2px;border-color:transparent;font-size:.875rem;min-height:50px}
+nav button svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8}
+nav button[aria-selected=true]{background:var(--marker);border:2px solid var(--ink);font-weight:600}
+#panels{flex:1;min-height:0;overflow:auto;padding:6px 8px 12px}
+h2{font-size:1.125rem;font-weight:600;margin:10px 0 6px}
+p{margin:6px 0}
+.note{color:var(--muted);font-size:.875rem}
+.row{display:flex;flex-wrap:wrap;gap:6px;padding:4px 3px;align-items:center}
+.group{display:contents}
+.changed::after{content:"•";margin-left:.25em;font-weight:700}
+.slider{margin:2px 0}
+.slider label{display:flex;justify-content:space-between;padding:0 4px}
+.slider output{color:var(--muted)}
+.step{display:flex;gap:6px;align-items:center;padding:0 3px}
+.step button{flex:none;width:44px;padding:0;font-size:1.25rem}
+input[type=range]{flex:1;min-width:0;height:44px;margin:0;accent-color:var(--ink)}
+.swatches{display:flex;gap:8px;padding:6px;flex-wrap:wrap}
+.swatches button{width:44px;height:44px;padding:0;border-radius:50%;border:2px solid var(--ink)}
+.swatches button:hover:not(:disabled){background:var(--c)}
+.swatches button[aria-pressed=true]{background:var(--c);border:2px solid var(--ink);box-shadow:0 0 0 3px var(--marker),0 0 0 5px var(--ink)}
+#presets{display:contents}
+#looks{display:contents}
+.strip{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;padding:4px 3px 9px}
+#autofix{flex:1 0 100%}
+.strip button{min-width:0;padding:4px 2px;font-size:.875rem;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px}
+#looks button{position:relative;background:none;border-color:transparent;justify-content:flex-start;padding-top:6px;gap:8px}
+#looks button[aria-pressed=true]{border:2px solid transparent;text-decoration:underline;text-underline-offset:3px}
+#looks button[aria-pressed=true]::after{content:"";position:absolute;left:-2px;right:-2px;top:0;aspect-ratio:1;background:var(--ring) center/100% 100% no-repeat;pointer-events:none}
+#looks canvas{width:100%;max-width:72px;aspect-ratio:1;border-radius:4px}
+.phone,.row.phone{display:none}
+@media (max-width:599px),(max-width:860px) and (orientation:portrait){
  main{flex-direction:column}
- aside{width:auto;height:44%;border-left:0;border-top:1px solid var(--line)}
- header{gap:4px;padding:6px}header .gap{display:none}header button,header select{padding:0 9px;font-size:14px;flex:1 0 auto}
- h2.mk{display:none}
- #looks{grid-template-columns:none;grid-auto-flow:column;grid-auto-columns:88px;overflow-x:auto;padding-bottom:4px}
+ aside{width:auto;border-left:0;border-top:1px solid var(--line)}
+ nav{order:2;padding:2px 4px calc(2px + env(safe-area-inset-bottom));border-top:1px solid var(--line)}
+ #panels{flex:none;height:172px;padding:2px 6px}
+ #panels.tall{height:224px}
+ header{gap:4px;padding:3px 6px;flex-wrap:nowrap}header .gap{display:none}
+ header button{flex:1 1 auto;padding:0 .4rem}
+ #more{display:block}#menuwrap{display:flex;flex:1 1 auto;position:relative}#more{flex:1}
+ #menu{display:none;position:absolute;right:-60px;top:48px;width:16rem;max-width:80vw;flex-direction:column;gap:6px;padding:8px;background:var(--sheet);border:2px solid var(--ink);border-radius:8px;z-index:10}
+ #menu.open{display:flex}#keys{display:block}
+ .row{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:thin}
+ .row>*,.row>.group>*{flex:none}
+ .phone{display:block}.row.phone{display:flex}
+ #autofix{flex:none}
+ #glow.off,#adjust.off{display:none}
+ .glowrows{display:flex;overflow-x:auto;scrollbar-width:thin;gap:6px}.glowrows>.row{flex:none;overflow:visible}
+ #fixtitle{margin:0 4px}
+ .one .slider:not(.current){display:none}
+ .strip{display:flex;overflow-x:auto;gap:6px;padding-bottom:8px}
+ .strip button{flex:none;width:64px;height:86px}
+ #looks canvas{width:52px}
+ h2.wide,.note.wide{display:none}
+ .slider label{font-size:.875rem}
+}
+@media (max-height:500px) and (orientation:landscape){
+ header{padding:2px 6px;gap:4px}
+ aside{width:300px}
+ .strip{grid-template-columns:repeat(3,1fr)}
+ nav button{min-height:46px}
 }
 </style>
 </head>
@@ -65,64 +114,93 @@ p.note{color:var(--dim);margin:8px 0;font-size:14px}
  <button id="open">Open</button>
  <button id="undo" disabled>Undo</button>
  <button id="redo" disabled>Redo</button>
- <button id="compare" disabled>Hold to compare</button>
- <button id="reset" disabled>Reset</button>
  <span class="gap"></span>
- <select id="format" aria-label="Save format"><option value="image/jpeg">JPEG</option><option value="image/png">PNG</option></select>
+ <div id="menuwrap"><button id="more" aria-expanded="false" aria-controls="menu">More</button>
+  <div id="menu">
+   <button id="reset" disabled>Reset all</button>
+   <button id="showorig" aria-pressed="false" disabled>Show original</button>
+   <select id="format" aria-label="Save format"><option value="image/jpeg">JPEG</option><option value="image/png">PNG</option></select>
+   <p id="keys" class="note">Keys: Ctrl or Cmd + Z undoes. + and − zoom, 0 fits. On the photo, arrows move the brush and Enter paints.</p>
+  </div>
+ </div>
  <button id="save" class="primary" disabled>Save</button>
  <input id="file" type="file" accept="image/*,.heic,.heif" hidden>
 </header>
 <main>
  <div id="stage">
   <div id="msg" role="alert" hidden></div>
+  <div id="finding" hidden><span id="findtext"></span><button id="cancelfind">Cancel</button></div>
+  <div id="status" class="sr" role="status"></div>
   <div id="viewport">
-  <div id="empty"><p>Drop a photo here, or</p><button id="open2" class="primary">Open a photo</button><p>Your photo stays on this computer.</p></div>
+  <div id="empty"><p>Drop a photo here, or</p><button id="open2" class="primary">Open a photo</button><p>Your photo stays on this device.</p></div>
   <div id="wrap" hidden>
    <canvas id="view" tabindex="0" aria-label="Your photo"></canvas>
+   <canvas id="maskview" hidden></canvas>
+   <div id="rings"></div>
    <div id="brush" hidden></div>
    <div id="cropbox" tabindex="0" aria-label="Crop area. Arrow keys move it, Shift plus arrows resize it." hidden></div>
   </div>
   </div>
   <div id="zoombar" hidden>
-   <button id="zoomout">Zoom out</button><button id="zoomfit">Fit</button><button id="zoomin">Zoom in</button><button id="pan" aria-pressed="false">Move view</button>
+   <button id="compare" disabled aria-label="Compare: hold to see the original">Compare</button><button id="zoomout" aria-label="Zoom out">−</button><button id="zoomfit">Fit</button><button id="zoomin" aria-label="Zoom in">+</button><button id="pan" aria-pressed="false">Move</button>
   </div>
  </div>
  <aside>
-  <nav role="tablist" id="tabs"></nav>
+  <nav role="tablist" id="tabs" aria-label="Tools"></nav>
   <div id="panels">
-   <section data-tab="Filters">
-    <h2>One-tap looks</h2>
-    <div class="four" id="presets"></div>
-    <label><span>Filter strength <output></output></span><input type="range" data-key="filterStrength" min="0" max="100"></label>
-    <div class="grid" id="looks"></div>
+   <section data-tab="Filters" role="tabpanel">
+    <h2 class="wide">One-tap looks and filters</h2>
+    <div class="strip"><div id="presets"></div><div id="looks"></div></div>
+    <div id="filterslider"></div>
    </section>
-   <section data-tab="Adjust" id="adjust" hidden></section>
-   <section data-tab="Touch up" hidden>
-    <div class="grid" id="tools"></div>
-    <div id="brushbox">
-    <label><span>Brush size <output></output></span><input type="range" id="size" min="3" max="100" value="25"></label>
-    <label id="strengthrow"><span>Strength <output></output></span><input type="range" id="strength" min="10" max="100" value="60"></label>
-    <p class="note" id="hint"></p>
+   <section data-tab="Face" role="tabpanel" hidden>
+    <div id="auto">
+     <div id="findrow">
+      <div class="row"><button id="findfaces" class="primary">Find faces</button><button class="tobrush">Brushes</button></div>
+      <p class="note">About 18 MB the first time. Your photo stays on this device.</p>
+      <p id="findmsg"></p>
+     </div>
+     <div id="facetools" hidden class="one">
+      <div class="row"><button id="autofix" class="primary">Auto touch-up</button><span id="facechips" class="group" role="group" aria-label="Which face"></span></div>
+      <div class="row" id="facekeys"><button id="fixarea">Fix area</button><button class="tobrush">Brushes</button></div>
+      <div id="faceswatches" class="swatches" role="group" aria-label="Colour"></div>
+      <div id="facesliders"></div>
+      <p class="note" id="teethnote" hidden>Teeth need an open mouth.</p>
+     </div>
+    </div>
+    <div id="fixtools" hidden>
+     <div class="row"><button id="fixadd" aria-pressed="true">Add</button><button id="fixerase" aria-pressed="false">Erase</button><button id="fixdone" class="primary">Done</button></div>
+     <p id="fixtitle"></p>
+     <div id="fixslider"></div>
+     <p class="note">Yellow shows what changes.</p>
+    </div>
+    <div id="manual" hidden class="one">
+     <div class="row"><button id="toauto">‹ Automatic</button><button id="which" class="phone">Show strength</button></div>
+     <h2 class="wide">Touch up and makeup</h2>
+     <div class="row"><div id="tools" class="group"></div><div id="makeup" class="group"></div></div>
+     <div id="swatches" class="swatches" role="group" aria-label="Colour"></div>
+     <div id="brushbox"></div>
+     <p class="note wide" id="hint"></p>
     </div>
    </section>
-   <section data-tab="Makeup" hidden>
-    <h2 class="mk">Makeup</h2>
-    <div class="four" id="makeup"></div>
-    <div id="swatches" role="group" aria-label="Colour"></div>
+   <section data-tab="Adjust" role="tabpanel" hidden class="one">
+    <div class="row phone" id="adjchips"></div>
+    <div id="adjust"></div>
+    <div id="glow">
+     <h2 class="wide">Glow</h2>
+     <p class="note wide">A light effect painted over your photo (not AI relighting). Drag on the photo to place it, or focus the photo and use the arrow keys.</p>
+     <div class="glowrows">
+     <div class="row"><button id="lighttoggle" aria-pressed="false">Add glow</button><button id="placeglow" aria-pressed="false">Move on photo</button></div>
+     <div class="row phone" id="glowchips"></div>
+     </div>
+     <div id="glowsliders"></div>
+    </div>
    </section>
-   <section data-tab="Light" hidden>
-    <p class="note">A light effect painted over your photo (not AI relighting). Drag on the photo to place it, or focus the photo and use the arrow keys.</p>
-    <button id="lighttoggle" aria-pressed="false">Add light</button>
-    <label><span>Warmth <output></output></span><input type="range" data-light="warmth" min="-100" max="100"></label>
-    <label><span>Size <output></output></span><input type="range" data-light="size" min="5" max="100"></label>
-    <label><span>Light strength <output></output></span><input type="range" data-light="strength" min="0" max="100"></label>
-    <label><span>Darken surroundings <output></output></span><input type="range" data-light="darken" min="0" max="100"></label>
-   </section>
-   <section data-tab="Crop" hidden>
-    <div class="grid" id="ratios"></div>
-    <p class="grid"><button id="rotl">Rotate left</button><button id="rotr">Rotate right</button></p>
-    <label><span>Straighten <output></output></span><input type="range" data-key="straighten" min="-15" max="15" step="0.5"></label>
-    <p class="note">Drag the box or its corners.</p>
+   <section data-tab="Crop" role="tabpanel" hidden>
+    <div class="row" id="ratios"></div>
+    <div class="row"><button id="rotl">Rotate left</button><button id="rotr">Rotate right</button></div>
+    <div id="straightenslider"></div>
+    <p class="note wide">Drag the box or its corners.</p>
    </section>
   </div>
  </aside>
@@ -168,18 +246,19 @@ const PRESETS = [
 ];
 const RATIOS = [['Free',0],['1:1',1],['4:5',4/5],['9:16',9/16],['16:9',16/9]];
 
-const fresh = () => ({adj:Object.fromEntries(ADJUST.map(a => [a[0], 0])), filter:'Original', filterStrength:100, light:null, strokes:[], rot90:0, straighten:0, rect:{x:0,y:0,w:1,h:1}, ratio:'Free'});
+const fresh = () => ({adj:Object.fromEntries(ADJUST.map(a => [a[0], 0])), filter:'Original', filterStrength:100, light:null, strokes:[], rot90:0, straighten:0, rect:{x:0,y:0,w:1,h:1}, ratio:'Free', face:{}});
 const copy = o => JSON.parse(JSON.stringify(o));
 let state = fresh(), history = [JSON.stringify(state)], hi = 0;
 let base = null, work = null, applied = [], preview = null, pscale = 1, name = 'photo';
 let tab = 'Filters', tool = 'spot', comparing = false, loadCount = 0;
-let touchTool = 'spot', makeupTool = 'blush';
+let manual = false, adjKey = 'exposure', glowKey = 'warmth', placing = false, sizeShown = true;
 const colours = Object.fromEntries(Object.entries(SHADES).map(([k, v]) => [k, v[0][1]]));
 // zoom and pan only change what is on screen, never the edits or the saved file
 let zoom = 1, panX = 0, panY = 0, panMode = false;
 const MAX_ZOOM = 8;
 const detail = () => Math.min(4096, PREVIEW_MAX * Math.ceil(zoom - .001));
-const brushing = () => tab === 'Touch up' || tab === 'Makeup';
+const brushing = () => tab === 'Face' && (manual || !!fix);
+const lighting = () => tab === 'Adjust' && placing;
 
 function canvas(w, h, readback) {
   const c = document.createElement('canvas'); c.width = w; c.height = h;
@@ -187,6 +266,315 @@ function canvas(w, h, readback) {
   return c;
 }
 function message(t) { $('#msg').textContent = t || ''; $('#msg').hidden = !t; if (t) { clearTimeout(message.t); message.t = setTimeout(() => $('#msg').hidden = true, 9000); } }
+
+/* ---------- faces: landmarks are kept in full-size image pixels, edits are parameters ---------- */
+const FACE_KEYS = [['smooth','Smooth'],['eyes','Eyes'],['undereye','Under-eyes'],['shine','Shine'],['teeth','Teeth'],['lips','Lips'],['blush','Blush'],['brows','Brows']];
+const AUTO = {smooth:45, eyes:35, undereye:35, shine:60, teeth:40};
+const COLOURED = ['lips','blush','brows'];
+const OVAL = [10,338,297,332,284,251,389,356,454,323,361,288,397,365,379,378,400,377,152,148,176,149,150,136,172,58,132,93,234,127,162,21,54,103,67,109];
+const LIPS = [61,146,91,181,84,17,314,405,321,375,291,409,270,269,267,0,37,39,40,185];
+const MOUTH = [78,95,88,178,87,14,317,402,318,324,308,415,310,311,312,13,82,81,80,191];
+const EYES = [[33,7,163,144,145,153,154,155,133,173,157,158,159,160,161,246], [362,382,381,380,374,373,390,249,263,466,388,387,386,385,384,398]];
+const BROWS = [[70,63,105,66,107,55,65,52,53,46], [336,296,334,293,300,276,283,282,295,285]];
+const LOWER_LIDS = [[33,7,163,144,145,153,154,155,133], [362,382,381,380,374,373,390,249,263]];
+const NOSTRILS = [[79,166,59,75,60,20,242], [309,392,289,305,290,250,462]];
+let faces = [], sel = 'all', faceKey = 'smooth', fix = null;
+const layers = new Map(), masks = new Map();
+
+function faceInfo(f) {
+  const P = f.pts, mid = ids => ids.reduce((s, i) => [s[0] + P[i][0] / ids.length, s[1] + P[i][1] / ids.length], [0, 0]);
+  const d = (a, b) => Math.hypot(P[a][0] - P[b][0], P[a][1] - P[b][1]);
+  const e = EYES.map(mid), h = d(10, 152) || 1;
+  const down = [(P[152][0] - P[10][0]) / h, (P[152][1] - P[10][1]) / h];
+  return {P, mid, down, centre:mid(OVAL), u:Math.max(4, Math.hypot(e[0][0] - e[1][0], e[0][1] - e[1][1]), h * .4), open:d(13, 14) > .1 * d(78, 308)};
+}
+function shapes(f, key) {
+  const I = faceInfo(f), {P, u, down} = I, pick = ids => ids.map(i => P[i]);
+  const ellipse = (c, rx, ry) => Array.from({length:24}, (_, i) => { const t = i / 24 * Math.PI * 2, x = Math.cos(t) * rx, y = Math.sin(t) * ry; return [c[0] + x * down[1] + y * down[0], c[1] - x * down[0] + y * down[1]]; });
+  const cut = (list, grow) => list.map(poly => ({poly, grow:grow * u}));
+  const s = {add:[], cut:[], feather:.02 * u, grow:0, R:.45 * u};
+  if (key === 'eyes') s.add = EYES.map(pick), s.feather = .025 * u;
+  else if (key === 'teeth') { if (I.open) s.add = [pick(MOUTH)]; s.feather = .012 * u; }
+  else if (key === 'lips') { s.add = [pick(LIPS)]; if (I.open) s.cut = cut([pick(MOUTH)], 0); s.feather = .015 * u; }
+  else if (key === 'brows') s.add = BROWS.map(pick), s.cut = cut(EYES.map(pick), .02), s.grow = .025 * u, s.feather = .025 * u;
+  else if (key === 'blush') s.add = [ellipse(P[205], .27 * u, .2 * u), ellipse(P[425], .27 * u, .2 * u)], s.feather = .11 * u;
+  else if (key === 'undereye') {
+    const move = (p, k) => [p[0] + down[0] * k * u, p[1] + down[1] * k * u];
+    s.add = LOWER_LIDS.map(ids => [...ids.map(i => move(P[i], .07)), ...[...ids].reverse().map(i => move(P[i], .28))]);
+    s.cut = cut(EYES.map(pick), .05); s.feather = .05 * u;
+  } else { // skin: inside the hairline, leaving out eyes, brows, lips and nostrils
+    const c = I.centre;
+    s.add = [pick(OVAL).map(p => { const up = (p[0] - c[0]) * down[0] + (p[1] - c[1]) * down[1] < 0, k = up ? .88 : .94; return [c[0] + (p[0] - c[0]) * k, c[1] + (p[1] - c[1]) * k]; })];
+    s.cut = [...cut(EYES.map(pick), .09), ...cut(BROWS.map(pick), .08), ...cut([pick(LIPS)], .08), ...cut(NOSTRILS.map(pick), .07)];
+    s.feather = .045 * u;
+  }
+  return s;
+}
+function blur1(a, w, h, r) { // two-pass box blur of one channel
+  const t = new Float32Array(a.length);
+  for (let pass = 0; pass < 2; pass++) {
+    for (let y = 0; y < h; y++) { let sum = 0; const o = y * w; for (let i = -r; i <= r; i++) sum += a[o + clamp(i, 0, w - 1)]; for (let x = 0; x < w; x++) { t[o + x] = sum / (2 * r + 1); sum += a[o + Math.min(w - 1, x + r + 1)] - a[o + Math.max(0, x - r)]; } }
+    for (let x = 0; x < w; x++) { let sum = 0; for (let i = -r; i <= r; i++) sum += t[clamp(i, 0, h - 1) * w + x]; for (let y = 0; y < h; y++) { a[y * w + x] = sum / (2 * r + 1); sum += t[Math.min(h - 1, y + r + 1) * w + x] - t[Math.max(0, y - r) * w + x]; } }
+  }
+  return a;
+}
+function raster(polys, x0, y0, w, h, r) {
+  const c = canvas(w, h, true), x = c.getContext('2d');
+  x.translate(-x0, -y0); x.fillStyle = x.strokeStyle = '#fff'; x.lineJoin = 'round';
+  for (const {poly, grow} of polys) {
+    x.beginPath(); poly.forEach((p, i) => i ? x.lineTo(...p) : x.moveTo(...p)); x.closePath(); x.fill();
+    if (grow) { x.lineWidth = grow * 2; x.stroke(); }
+  }
+  const d = x.getImageData(0, 0, w, h).data, m = new Float32Array(w * h);
+  for (let i = 0; i < m.length; i++) m[i] = d[i * 4 + 3] / 255;
+  c.width = c.height = 0;
+  return blur1(m, w, h, r);
+}
+const fixesOf = (i, key) => state.face[i]?.fix?.[key] || [];
+function faceMask(i, key) {
+  const fixes = fixesOf(i, key), id = i + '|' + key + '|' + JSON.stringify(fixes);
+  if (masks.has(id)) return masks.get(id);
+  const s = shapes(faces[i], key), r = Math.max(1, Math.round(s.feather));
+  const xs = [], ys = [];
+  for (const p of s.add) for (const [x, y] of p) { xs.push(x - s.grow - r * 2, x + s.grow + r * 2); ys.push(y - s.grow - r * 2, y + s.grow + r * 2); }
+  for (const f of fixes) if (f.mode === 'add') for (const [x, y] of f.points) { xs.push(x - f.size / 2, x + f.size / 2); ys.push(y - f.size / 2, y + f.size / 2); }
+  let out = null;
+  if (xs.length) {
+    const pad = Math.ceil(s.R * .6) + 2, W = base.width, H = base.height;
+    const x0 = clamp(Math.floor(Math.min(...xs) - pad), 0, W - 1), y0 = clamp(Math.floor(Math.min(...ys) - pad), 0, H - 1);
+    const w = clamp(Math.ceil(Math.max(...xs) + pad), 1, W) - x0, h = clamp(Math.ceil(Math.max(...ys) + pad), 1, H) - y0;
+    const mask = s.add.length ? raster(s.add.map(poly => ({poly, grow:s.grow})), x0, y0, w, h, r) : new Float32Array(w * h);
+    if (s.cut.length) { // cut areas are widened first so the feather never reaches into the feature
+      const m = raster(s.cut.map(c => ({poly:c.poly, grow:c.grow ? c.grow + r : 0})), x0, y0, w, h, r);
+      for (let n = 0; n < mask.length; n++) mask[n] *= 1 - clamp(m[n] * 1.6, 0, 1);
+    }
+    for (const f of fixes) {
+      const b = brushMask(f.points, f.size / 2, x0, y0, w, h, .5);
+      for (let n = 0; n < mask.length; n++) if (b[n]) mask[n] = f.mode === 'add' ? Math.max(mask[n], b[n]) : mask[n] * (1 - b[n]);
+    }
+    for (let n = 0; n < mask.length; n++) if (mask[n] < .004) mask[n] = 0;
+    out = {x0, y0, w, h, mask, R:s.R};
+  }
+  for (const k of masks.keys()) if (k.startsWith(i + '|' + key + '|')) masks.delete(k);
+  masks.set(id, out); return out;
+}
+const colourOf = (i, key) => state.face[i]?.c?.[key] || SHADES[key]?.[0][1];
+const valueOf = (i, key) => state.face[i]?.v?.[key] || 0;
+// the effect at full strength is worked out once, so moving a slider only rescales it
+function faceLayer(i, key) {
+  const colour = COLOURED.includes(key) ? colourOf(i, key) : '', id = i + '|' + key + '|' + colour + JSON.stringify(fixesOf(i, key));
+  if (layers.has(id)) return layers.get(id);
+  const m = faceMask(i, key); let out = null;
+  if (m) {
+    const d = base.getContext('2d').getImageData(m.x0, m.y0, m.w, m.h).data, orig = d.slice();
+    touch(d, m.w, m.h, m.mask, 1, key, colour, m.R);
+    const delta = new Int16Array(m.w * m.h * 3);
+    for (let n = 0; n < m.w * m.h; n++) for (let c = 0; c < 3; c++) delta[n * 3 + c] = d[n * 4 + c] - orig[n * 4 + c];
+    out = {...m, delta};
+  }
+  for (const k of layers.keys()) if (k.startsWith(i + '|' + key + '|')) layers.delete(k);
+  layers.set(id, out); return out;
+}
+const activeFaceEdits = () => faces.flatMap((_, i) => FACE_KEYS.filter(([k]) => valueOf(i, k) > 0).map(([k]) => [i, k]));
+const faceSignature = () => { const a = activeFaceEdits().map(([i, k]) => [i, k, valueOf(i, k), COLOURED.includes(k) ? colourOf(i, k) : '', fixesOf(i, k)]); return a.length ? JSON.stringify(a) : ''; };
+function applyFaces(ctx) {
+  const byFace = new Map();
+  for (const [i, key] of activeFaceEdits()) { const L = faceLayer(i, key); if (L) byFace.set(i, [...byFace.get(i) || [], [L, valueOf(i, key) / 100]]); }
+  for (const list of byFace.values()) { // one read and one write of the photo per face
+    const x0 = Math.min(...list.map(([L]) => L.x0)), y0 = Math.min(...list.map(([L]) => L.y0));
+    const w = Math.max(...list.map(([L]) => L.x0 + L.w)) - x0, h = Math.max(...list.map(([L]) => L.y0 + L.h)) - y0;
+    const id = ctx.getImageData(x0, y0, w, h), d = id.data;
+    for (const [L, k] of list) for (let y = 0; y < L.h; y++) {
+      let n = y * L.w, o = ((y + L.y0 - y0) * w + L.x0 - x0) * 4;
+      for (let x = 0; x < L.w; x++, n++, o += 4) if (L.mask[n]) { d[o] += L.delta[n * 3] * k; d[o + 1] += L.delta[n * 3 + 1] * k; d[o + 2] += L.delta[n * 3 + 2] * k; }
+    }
+    ctx.putImageData(id, x0, y0);
+  }
+}
+
+/* ---------- face finder: loaded only when asked for, all from this site ---------- */
+const VENDOR = 'vendor/mediapipe/', VER = '?v=1.5.0';
+// MediaPipe tries to post usage logs elsewhere. The content policy blocks that; this also keeps it quiet.
+const blockedRequests = [], nativeFetch = window.fetch.bind(window);
+window.fetch = (input, init) => {
+  const url = new URL(input.url || input, location.href);
+  if (url.origin !== location.origin && url.protocol !== 'blob:' && url.protocol !== 'data:') { blockedRequests.push(url.href); return Promise.reject(new TypeError('This editor sends nothing to other websites')); }
+  return nativeFetch(input, init);
+};
+let finder = null, finding = null, tries = 0;
+const hooks = {protocol:location.protocol, vendor:VENDOR};
+const nextTurn = () => new Promise(r => { const c = new MessageChannel(); c.port1.onmessage = () => r(); c.port2.postMessage(0); });
+function say(t) { $('#status').textContent = t; }
+function progress(text, announce) { $('#finding').hidden = !text; $('#findtext').textContent = text; if (announce) say(announce); }
+async function download(path, signal, got) {
+  const res = await fetch(path, {signal});
+  if (!res.ok) throw new Error(res.status);
+  const reader = res.body.getReader(), parts = [];
+  for (;;) { const {done, value} = await reader.read(); if (done) break; parts.push(value); got(value.length); }
+  return new Uint8Array(await new Blob(parts).arrayBuffer());
+}
+async function loadFinder(job) {
+  if (finder) return finder;
+  const dir = new URL(hooks.vendor, location.href).href, retry = tries++ ? '&try=' + tries : '';
+  let have = 0; const got = n => { have += n; progress(`Getting the face finder… ${Math.min(99, Math.round(have / 17700000 * 100))}%`); };
+  progress('Getting the face finder…', 'Getting the face finder.');
+  const [model, wasm] = await Promise.all([download(dir + 'face_landmarker.task' + VER, job.signal, got), download(dir + 'wasm/vision_wasm_internal.wasm' + VER, job.signal, got)]);
+  progress('Starting the face finder…');
+  const vision = await import(dir + 'vision_bundle.mjs' + VER + retry);
+  job.signal.throwIfAborted();
+  const quiet = t => console.debug(t);
+  self.Module = {wasmBinary:wasm.buffer, print:quiet, printErr:quiet, locateFile:f => dir + 'wasm/' + f};
+  const made = await vision.FaceLandmarker.createFromOptions(
+    {wasmLoaderPath:dir + 'wasm/vision_wasm_internal.js' + VER + retry, wasmBinaryPath:dir + 'wasm/vision_wasm_internal.wasm' + VER},
+    {baseOptions:{modelAssetBuffer:model, delegate:'CPU'}, runningMode:'IMAGE', numFaces:30});
+  finder = made; return made;
+}
+// windows over the photo: the whole of it, then overlapping enlarged tiles for small faces
+function searchWindows(W, H) {
+  const out = [[0, 0, W, H]], side = Math.min(W, H);
+  for (const f of [.66, .42, .26]) {
+    const s = Math.round(side * f); if (s < 160) continue;
+    const across = n => { const count = Math.ceil((n - s) / (s * .6)) + 1; return Array.from({length:count}, (_, i) => Math.round(count > 1 ? i * (n - s) / (count - 1) : 0)); };
+    for (const y of across(H)) for (const x of across(W)) out.push([x, y, s, s]);
+  }
+  return out;
+}
+async function detect(job) {
+  // search the photo the way up the user has turned it
+  const turns = state.rot90, W = turns % 2 ? base.height : base.width, H = turns % 2 ? base.width : base.height;
+  const upright = canvas(W, H), u = upright.getContext('2d');
+  u.translate(...[[0, 0], [W, 0], [W, H], [0, H]][turns]); u.rotate(turns * Math.PI / 2); u.drawImage(base, 0, 0);
+  const toBase = (x, y) => [[x, y], [y, base.height - x], [base.width - x, base.height - y], [base.width - y, x]][turns];
+  const windows = searchWindows(W, H), found = [], tile = canvas(1, 1);
+  for (let n = 0; n < windows.length; n++) {
+    const [x, y, w, h] = windows[n], k = n ? 640 / w : Math.min(1, 1280 / Math.max(w, h));
+    tile.width = Math.round(w * k); tile.height = Math.round(h * k);
+    tile.getContext('2d').drawImage(upright, x, y, w, h, 0, 0, tile.width, tile.height);
+    for (const lm of finder.detect(tile).faceLandmarks) {
+      const pts = lm.map(p => [x + p.x * w, y + p.y * h]), xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
+      const l = Math.min(...xs), r = Math.max(...xs), t = Math.min(...ys), b = Math.max(...ys), e = .01 * w;
+      if ((l < x + e && x > 0) || (t < y + e && y > 0) || (r > x + w - e && x + w < W) || (b > y + h - e && y + h < H)) continue; // cut off by the tile
+      if (r - l < 16) continue;
+      found.push({pts, cx:(l + r) / 2, cy:(t + b) / 2, size:Math.max(r - l, b - t), fill:Math.max(r - l, b - t) / Math.max(w, h)});
+    }
+    progress(`Looking for faces… ${n + 1} of ${windows.length}`, n ? null : 'Looking for faces.');
+    await nextTurn(); job.signal.throwIfAborted();
+  }
+  const kept = [];
+  for (const f of found.sort((a, b) => b.fill - a.fill)) if (!kept.some(g => Math.hypot(f.cx - g.cx, f.cy - g.cy) < .5 * Math.max(f.size, g.size))) kept.push(f);
+  return kept.sort((a, b) => b.size - a.size).slice(0, 30).sort((a, b) => a.cx - b.cx).map(f => ({pts:f.pts.map(p => toBase(...p))}));
+}
+function cancelFinding() { if (finding) { finding.abort(); finding = null; progress(''); } }
+async function findFaces() {
+  if (!base || finding) return;
+  const tell = t => { $('#findmsg').textContent = t; say(t); };
+  if (hooks.protocol === 'file:') return tell('Finding faces works in the web version. The brushes work here.');
+  const job = finding = new AbortController();
+  $('#findfaces').disabled = true; $('#findmsg').textContent = '';
+  try {
+    await loadFinder(job); job.signal.throwIfAborted();
+    const list = await detect(job); job.signal.throwIfAborted();
+    faces = list; sel = faces.length === 1 ? 0 : 'all'; layers.clear(); masks.clear();
+    tell(faces.length ? `Found ${faces.length} face${faces.length > 1 ? 's' : ''}.` : 'No face found. You can still use the brushes.');
+  } catch (e) {
+    if (job.signal.aborted) tell('Stopped looking for faces.');
+    else tell("The face finder didn't load. Try again.");
+  }
+  if (finding === job) { finding = null; progress(''); }
+  $('#findfaces').disabled = false; controls(); draw();
+}
+
+/* ---------- face controls ---------- */
+const chosen = () => sel === 'all' ? faces.map((_, i) => i) : [sel];
+function editFace(i, part, key, value) { const f = state.face[i] || {}; state.face = {...state.face, [i]:{...f, [part]:{...f[part], [key]:value}}}; }
+function setFace(key, value, which = chosen()) { for (const i of which) editFace(i, 'v', key, key === 'teeth' && !faceInfo(faces[i]).open ? 0 : +value); }
+function autoTouch() {
+  if (!faces.length) return;
+  faces.forEach((_, i) => { for (const [k, v] of Object.entries(AUTO)) setFace(k, v, [i]); });
+  commit(); draw(); say(`Touched up ${faces.length} face${faces.length > 1 ? 's' : ''}. Undo puts it back.`);
+}
+function addFix(s) {
+  if (!base || !faces[s.face]) return;
+  editFace(s.face, 'fix', s.key, [...fixesOf(s.face, s.key), {mode:s.mode, size:+s.size, points:s.points.map(p => [p[0], p[1]])}]);
+  commit(); draw();
+}
+function startFix() {
+  if (!faces.length) return;
+  if (sel === 'all') { sel = 0; say('Fixing face 1.'); }
+  if (!valueOf(sel, faceKey)) setFace(faceKey, AUTO[faceKey] || 50);
+  if (faceKey === 'teeth' && !faceInfo(faces[sel]).open) return;
+  fix = 'add'; commit(); draw();
+}
+const imageToView = () => { // 2D transform from image pixels to view canvas pixels
+  const m = affine(state, viewRect()), det = m.a[0] * m.b[1] - m.a[1] * m.b[0];
+  const p = m.b[1] / det * view.width, q = -m.a[1] / det * view.height, r = -m.b[0] / det * view.width, s = m.a[0] / det * view.height;
+  return [p, q, r, s, -(m.c[0] * p + m.c[1] * r), -(m.c[0] * q + m.c[1] * s)];
+};
+function drawOverlay() {
+  const over = $('#maskview'); over.hidden = !fix || tab !== 'Face' || comparing || sel === 'all';
+  if (!over.hidden) {
+    over.width = view.width; over.height = view.height;
+    const m = faceMask(sel, faceKey);
+    if (m) {
+      const c = canvas(m.w, m.h), x = c.getContext('2d'), id = x.createImageData(m.w, m.h);
+      for (let n = 0; n < m.mask.length; n++) { id.data[n * 4] = 255; id.data[n * 4 + 1] = 210; id.data[n * 4 + 2] = 31; id.data[n * 4 + 3] = m.mask[n] * 150; }
+      x.putImageData(id, 0, 0);
+      const o = over.getContext('2d'); o.setTransform(...imageToView()); o.drawImage(c, m.x0, m.y0);
+    }
+  }
+  const rings = $('#rings'); rings.textContent = '';
+  if (tab !== 'Face' || manual || fix || comparing || !base) return;
+  const t = imageToView();
+  for (const i of chosen()) {
+    const pts = OVAL.map(n => faces[i]?.pts[n]).filter(Boolean); if (!pts.length) continue;
+    const xs = pts.map(([x, y]) => (t[0] * x + t[2] * y + t[4]) / view.width), ys = pts.map(([x, y]) => (t[1] * x + t[3] * y + t[5]) / view.height);
+    const l = Math.min(...xs), r = Math.max(...xs), top = Math.min(...ys), b = Math.max(...ys), gx = (r - l) * .12, gy = (b - top) * .1;
+    const d = document.createElement('div'); d.className = 'ring';
+    Object.assign(d.style, {left:(l - gx) * 100 + '%', top:(top - gy) * 100 + '%', width:(r - l + 2 * gx) * 100 + '%', height:(b - top + 2 * gy) * 100 + '%'});
+    if (faces.length > 1) { const n = document.createElement('b'); n.textContent = i + 1; d.append(n); }
+    rings.append(d);
+  }
+}
+function pickFace(p) {
+  const near = faces.map((f, i) => { const I = faceInfo(f); return [Math.hypot(p[0] - I.centre[0], p[1] - I.centre[1]) / I.u, i]; }).sort((a, b) => a[0] - b[0])[0];
+  if (near && near[0] < 1.3) { sel = near[1]; say(`Face ${sel + 1} chosen.`); controls(); drawOverlay(); }
+}
+function faceControls() {
+  $('#findrow').hidden = faces.length > 0; $('#facetools').hidden = !faces.length || !!fix; $('#fixtools').hidden = !fix;
+  $('#auto').hidden = manual; $('#manual').hidden = !manual;
+  const chips = $('#facechips');
+  if (chips.childElementCount !== (faces.length > 1 ? faces.length + 1 : faces.length)) {
+    chips.textContent = '';
+    for (const id of faces.length > 1 ? ['all', ...faces.keys()] : [...faces.keys()]) {
+      const b = document.createElement('button'); b.dataset.face = id; b.textContent = id === 'all' ? 'All' : id + 1;
+      b.setAttribute('aria-label', id === 'all' ? 'All faces' : 'Face ' + (id + 1));
+      b.onclick = () => { sel = id; controls(); drawOverlay(); }; chips.append(b);
+    }
+  }
+  for (const b of chips.children) b.setAttribute('aria-pressed', String(sel) === b.dataset.face);
+  if (!faces.length) return;
+  const ids = chosen(), open = ids.some(i => faceInfo(faces[i]).open);
+  for (const [key, label] of FACE_KEYS) {
+    const values = ids.map(i => valueOf(i, key)), usable = values.filter((_, n) => key !== 'teeth' || faceInfo(faces[ids[n]]).open);
+    const mixed = usable.some(v => v !== usable[0]), avg = usable.length ? Math.round(usable.reduce((a, b) => a + b, 0) / usable.length) : 0;
+    const row = $(`#facesliders [data-slider="face-${key}"]`), input = row.querySelector('input');
+    row.classList.toggle('current', key === faceKey);
+    input.value = avg; row.querySelector('output').textContent = mixed ? 'Mixed' : avg;
+    mixed ? input.setAttribute('aria-valuetext', 'Mixed') : input.removeAttribute('aria-valuetext');
+    for (const c of row.querySelectorAll('input, button')) c.disabled = key === 'teeth' && !open;
+    const chip = $(`#facekeys [data-key="${key}"]`); chip.setAttribute('aria-pressed', key === faceKey); chip.classList.toggle('changed', values.some(v => v > 0));
+    chip.setAttribute('aria-label', label + (values.some(v => v > 0) ? ', changed' : ''));
+  }
+  $('#teethnote').hidden = open || faceKey !== 'teeth';
+  swatches($('#faceswatches'), COLOURED.includes(faceKey) && !fix ? faceKey : null, ids.every(i => colourOf(i, faceKey) === colourOf(ids[0], faceKey)) ? colourOf(ids[0], faceKey) : null, hex => {
+    for (const i of chosen()) { editFace(i, 'c', faceKey, hex); if (!valueOf(i, faceKey)) editFace(i, 'v', faceKey, 50); }
+    commit(); draw();
+  });
+  if (fix) {
+    $('#fixtitle').textContent = `Fixing ${FACE_KEYS.find(k => k[0] === faceKey)[1].toLowerCase()} on face ${sel + 1}.`;
+    $('#fixadd').setAttribute('aria-pressed', fix === 'add'); $('#fixerase').setAttribute('aria-pressed', fix === 'erase');
+  }
+}
 
 /* ---------- GPU pass: tone, filter, light, crop ---------- */
 const gc = canvas(1, 1), gl = gc.getContext('webgl2', {alpha:false, antialias:false, premultipliedAlpha:false});
@@ -335,6 +723,21 @@ function boxBlur(src, w, h, r) {
   }
   return a;
 }
+// blur a shrunken copy, then stretch it back: for very soft, very large radii
+function coarseBlur(src, w, h, r, f) {
+  const sw = Math.ceil(w / f), sh = Math.ceil(h / f), small = new Float32Array(sw * sh * 3), count = new Float32Array(sw * sh);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const n = Math.floor(y / f) * sw + Math.floor(x / f); count[n]++; for (let c = 0; c < 3; c++) small[n * 3 + c] += src[(y * w + x) * 3 + c]; }
+  for (let n = 0; n < sw * sh; n++) for (let c = 0; c < 3; c++) small[n * 3 + c] /= count[n];
+  const b = boxBlur(small, sw, sh, Math.max(1, Math.round(r / f))), out = new Float32Array(src.length);
+  for (let y = 0; y < h; y++) {
+    const v = clamp((y + .5) / f - .5, 0, sh - 1), y0 = Math.floor(v), y1 = Math.min(sh - 1, y0 + 1), ty = v - y0;
+    for (let x = 0; x < w; x++) {
+      const u = clamp((x + .5) / f - .5, 0, sw - 1), x0 = Math.floor(u), x1 = Math.min(sw - 1, x0 + 1), tx = u - x0;
+      for (let c = 0; c < 3; c++) out[(y * w + x) * 3 + c] = (b[(y0 * sw + x0) * 3 + c] * (1 - tx) + b[(y0 * sw + x1) * 3 + c] * tx) * (1 - ty) + (b[(y1 * sw + x0) * 3 + c] * (1 - tx) + b[(y1 * sw + x1) * 3 + c] * tx) * ty;
+    }
+  }
+  return out;
+}
 function brushMask(pts, R, x0, y0, w, h, hard) {
   const mask = new Float32Array(w * h), inner = R * hard;
   for (let i = 0; i < Math.max(1, pts.length - 1); i++) {
@@ -391,7 +794,12 @@ function applyStroke(ctx, st) {
   const xs = st.points.map(p => p[0]), ys = st.points.map(p => p[1]);
   const x0 = clamp(Math.floor(Math.min(...xs) - R - pad), 0, W - 1), y0 = clamp(Math.floor(Math.min(...ys) - R - pad), 0, H - 1);
   const w = clamp(Math.ceil(Math.max(...xs) + R + pad), 1, W) - x0, h = clamp(Math.ceil(Math.max(...ys) + R + pad), 1, H) - y0;
-  const id = ctx.getImageData(x0, y0, w, h), d = id.data, mask = brushMask(st.points, R, x0, y0, w, h, {contour:.05, blush:0, lips:.55, brows:.3}[st.tool] ?? .4), k = st.strength / 100;
+  const id = ctx.getImageData(x0, y0, w, h), mask = brushMask(st.points, R, x0, y0, w, h, {contour:.05, blush:0, lips:.55, brows:.3}[st.tool] ?? .4);
+  touch(id.data, w, h, mask, st.strength / 100, st.tool, st.color, R);
+  ctx.putImageData(id, x0, y0);
+}
+function touch(d, w, h, mask, k, tool, color, R) {
+  const makeup = MAKEUP[tool] !== undefined, st = {tool, color};
   const C = makeup ? [1, 3, 5].map(i => parseInt(st.color.slice(i, i + 2), 16)) : null;
   const CL = makeup ? .21 * C[0] + .72 * C[1] + .07 * C[2] : 0;
   let fine, broad, mean = 0;
@@ -399,7 +807,8 @@ function applyStroke(ctx, st) {
     const f = new Float32Array(w * h * 3);
     for (let i = 0; i < w * h; i++) for (let c = 0; c < 3; c++) f[i * 3 + c] = d[i * 4 + c];
     fine = boxBlur(f, w, h, Math.max(1, Math.round(R * .05)));
-    broad = boxBlur(f, w, h, Math.max(3, Math.round(R * .3)));
+    const r = Math.max(3, Math.round(R * .3)), q = Math.floor(r / 12);
+    broad = q > 1 ? coarseBlur(f, w, h, r, Math.min(q, 6)) : boxBlur(f, w, h, r);
   }
   if (st.tool === 'shine') {
     let sw = 0;
@@ -441,14 +850,16 @@ function applyStroke(ctx, st) {
     }
     for (let c = 0; c < 3; c++) d[o+c] = d[o+c] + (n[c] - d[o+c]) * m;
   }
-  ctx.putImageData(id, x0, y0);
 }
-let srcVersion = 0, shownVersion = -1;
+let srcVersion = 0, shownVersion = -1, appliedFace = '';
+const edited = () => applied.length > 0 || appliedFace !== '';
 function syncStrokes() {
-  const want = state.strokes.map(s => JSON.stringify(s));
-  if (want.length === applied.length && want.every((v, i) => v === applied[i])) return;
-  if (applied.length > want.length || applied.some((v, i) => v !== want[i])) { if (work) work.getContext('2d').drawImage(base, 0, 0); applied = []; }
-  if (want.length && !work) { work = canvas(base.width, base.height, true); work.getContext('2d').drawImage(base, 0, 0); }
+  const want = state.strokes.map(s => JSON.stringify(s)), face = faceSignature();
+  const extends_ = face === appliedFace && applied.length <= want.length && applied.every((v, i) => v === want[i]);
+  if (extends_ && applied.length === want.length) return;
+  if (!extends_) { if (work) work.getContext('2d').drawImage(base, 0, 0); applied = []; appliedFace = ''; }
+  if ((want.length || face) && !work) { work = canvas(base.width, base.height, true); work.getContext('2d').drawImage(base, 0, 0); }
+  if (!extends_ && face) { applyFaces(work.getContext('2d')); appliedFace = face; }
   for (let i = applied.length; i < want.length; i++) applyStroke(work.getContext('2d'), state.strokes[i]);
   applied = want; srcVersion++;
 }
@@ -461,13 +872,13 @@ function scaled(src, w, h) {
 let previewWidth = 0;
 function updateSource() {
   syncStrokes();
-  const src = applied.length ? work : base, long = Math.max(base.width, base.height);
+  const src = edited() ? work : base, long = Math.max(base.width, base.height);
   const [ow, oh] = outputSize(state, viewRect());
   const want = Math.min(1, 4096 / long, Math.min(1, detail() / Math.max(ow, oh)) * zoomFor(state));
   // in steps of 320 px, so dragging Straighten does not rescale the photo on every move
   const w = clamp(Math.ceil((base.width * want - .5) / 320) * 320, 1, Math.min(base.width, Math.floor(base.width * Math.min(1, 4096 / long)))), changed = shownVersion !== srcVersion;
   if (!changed && previewWidth === w) return false;
-  preview = w === base.width && !applied.length ? src : scaled(src, w, Math.max(1, Math.round(base.height * w / base.width)));
+  preview = w === base.width && !edited() ? src : scaled(src, w, Math.max(1, Math.round(base.height * w / base.width)));
   previewWidth = w; pscale = preview.width / base.width;
   shownVersion = srcVersion; return changed;
 }
@@ -487,11 +898,13 @@ function draw() {
     render(preview, pscale, state, view, rect);
   }
   layout();
-  if (changed) thumbs();
+  drawOverlay();
+  staleThumbs ||= changed;
+  if (staleThumbs && tab === 'Filters') { staleThumbs = false; thumbs(); }
 }
 function layout() {
   if (!base) return;
-  const st = $('#viewport'), pad = st.clientWidth < 500 ? 12 : 32;
+  const st = $('#viewport'), pad = st.clientWidth < 500 ? 4 : 24;
   const f = Math.min((st.clientWidth - pad) / view.width, (st.clientHeight - pad) / view.height) * zoom;
   view.style.width = view.width * f + 'px'; view.style.height = view.height * f + 'px';
   const mx = Math.max(0, (view.width * f - st.clientWidth + pad) / 2), my = Math.max(0, (view.height * f - st.clientHeight + pad) / 2);
@@ -503,7 +916,7 @@ function layout() {
   const r = state.rect;
   Object.assign(box.style, {left:r.x*100+'%', top:r.y*100+'%', width:r.w*100+'%', height:r.h*100+'%'});
 }
-let queued = false;
+let queued = false, staleThumbs = false;
 const soon = () => { if (!queued) { queued = true; requestAnimationFrame(() => { queued = false; draw(); }); } };
 function thumbs() {
   const side = Math.min(base.width, base.height), sq = canvas(120, 120);
@@ -514,39 +927,57 @@ function thumbs() {
   for (const b of $$('#looks button')) render(sq, 120 / side, {...fresh(), filter:b.dataset.look}, b.querySelector('canvas'));
   base = keep[0]; texKey = null;
 }
+function swatches(el, kind, current, pick) {
+  el.hidden = !kind;
+  if (!kind) return;
+  if (el.dataset.for !== kind) {
+    el.dataset.for = kind; el.textContent = '';
+    for (const [label, hex] of SHADES[kind]) {
+      const b = document.createElement('button'); b.style.background = hex; b.style.setProperty('--c', hex); b.dataset.colour = hex; b.title = label; b.setAttribute('aria-label', label); el.append(b);
+    }
+  }
+  for (const b of el.children) { b.setAttribute('aria-pressed', b.dataset.colour === current); b.onclick = () => pick(b.dataset.colour); }
+}
 function controls() {
   for (const i of $$('input[type=range]')) {
     if (i.dataset.key === 'filterStrength') i.value = state.filterStrength;
     else if (i.dataset.key === 'straighten') i.value = state.straighten;
     else if (i.dataset.key) i.value = state.adj[i.dataset.key];
-    else if (i.dataset.light) { i.value = state.light ? state.light[i.dataset.light] : lightDefault()[i.dataset.light]; i.disabled = !state.light; }
-    i.parentNode.querySelector('output').textContent = i.value;
+    else if (i.dataset.light) { i.value = state.light ? state.light[i.dataset.light] : lightDefault()[i.dataset.light]; i.disabled = !state.light; for (const b of i.parentNode.querySelectorAll('button')) b.disabled = !state.light; }
+    i.closest('.slider').querySelector('output').textContent = i.value;
   }
   for (const b of $$('#looks button')) b.setAttribute('aria-pressed', b.dataset.look === state.filter);
   for (const b of $$('#tools button, #makeup button')) b.setAttribute('aria-pressed', b.dataset.tool === tool);
-  const sw = $('#swatches');
-  if (MAKEUP[tool] && sw.dataset.for !== tool) {
-    sw.dataset.for = tool; sw.textContent = '';
-    for (const [label, hex] of SHADES[tool]) {
-      const b = document.createElement('button'); b.style.background = hex; b.dataset.colour = hex; b.title = label; b.setAttribute('aria-label', label);
-      b.onclick = () => { colours[tool] = hex; controls(); }; sw.append(b);
-    }
-  }
-  for (const b of sw.children) b.setAttribute('aria-pressed', b.dataset.colour === colours[tool]);
+  swatches($('#swatches'), MAKEUP[tool] ? tool : null, colours[tool], hex => { colours[tool] = hex; controls(); });
   for (const b of $$('#ratios button')) b.setAttribute('aria-pressed', b.textContent === state.ratio);
+  // brush sliders: phones show one at a time
+  if (tool === 'spot') sizeShown = true;
   $('#strengthrow').hidden = tool === 'spot';
+  $('[data-slider=size]').classList.toggle('current', sizeShown); $('#strengthrow').classList.toggle('current', !sizeShown);
+  $('#which').textContent = sizeShown ? 'Show strength' : 'Show size'; $('#which').disabled = tool === 'spot';
   $('#hint').textContent = (HINTS[tool] || MAKEUP_HINTS[tool]) + ' Keyboard: focus the photo, move with arrows, press Enter.';
+  for (const b of $$('#adjchips button')) {
+    const k = b.dataset.adj; b.setAttribute('aria-pressed', k === adjKey);
+    const on = k === 'glow' ? !!state.light : state.adj[k] !== 0; b.classList.toggle('changed', on);
+    b.setAttribute('aria-label', b.textContent + (on ? ', changed' : ''));
+  }
+  for (const [k] of ADJUST) $(`[data-slider="adj-${k}"]`).classList.toggle('current', k === adjKey);
+  for (const b of $$('#glowchips button')) { b.setAttribute('aria-pressed', b.dataset.glow === glowKey); $(`[data-slider="glow-${b.dataset.glow}"]`).classList.toggle('current', b.dataset.glow === glowKey); }
+  $('#glow').classList.toggle('off', adjKey !== 'glow'); $('#adjust').classList.toggle('off', adjKey === 'glow');
   $('#lighttoggle').setAttribute('aria-pressed', !!state.light);
-  $('#lighttoggle').textContent = state.light ? 'Remove light' : 'Add light';
+  $('#lighttoggle').textContent = state.light ? 'Remove glow' : 'Add glow';
+  $('#placeglow').setAttribute('aria-pressed', placing);
+  faceControls();
+  $('#panels').classList.toggle('tall', tab === 'Face' && ((manual && !!MAKEUP[tool]) || (!manual && !fix && faces.length > 0 && COLOURED.includes(faceKey))));
   $('#undo').disabled = hi === 0; $('#redo').disabled = hi === history.length - 1;
-  for (const id of ['#compare', '#reset', '#save']) $(id).disabled = !base;
+  for (const id of ['#compare', '#reset', '#save', '#showorig']) $(id).disabled = !base;
 }
 function commit() {
   const s = JSON.stringify(state);
   if (s !== history[hi]) { history.length = hi + 1; history.push(s); hi++; }
   controls();
 }
-function restore(i) { if (!base || i < 0 || i >= history.length) return; hi = i; state = JSON.parse(history[i]); controls(); draw(); }
+function restore(i) { if (!base || i < 0 || i >= history.length) return; hi = i; state = JSON.parse(history[i]); controls(); draw(); say('Change ' + i + ' of ' + (history.length - 1) + '.'); }
 const undo = () => restore(hi - 1), redo = () => restore(hi + 1);
 
 const lightDefault = () => ({x:base ? base.width / 2 : 0, y:base ? base.height * .35 : 0, warmth:30, size:45, strength:55, darken:20});
@@ -591,7 +1022,8 @@ async function loadBlob(blob, fileName) {
     x.getImageData(0, 0, 1, 1);
     base = c;
   } catch (e) { message('This photo is too large for the browser to open.'); return false; }
-  work = null; applied = []; srcVersion++; texKey = null;
+  cancelFinding(); faces = []; sel = 'all'; fix = null; manual = false; placing = false; layers.clear(); masks.clear(); $('#findmsg').textContent = ''; comparing = false; $('#showorig').setAttribute('aria-pressed', false);
+  work = null; applied = []; appliedFace = ''; srcVersion++; texKey = null;
   state = fresh(); history = [JSON.stringify(state)]; hi = 0;
   name = (fileName || 'photo').replace(/\.[^.]+$/, '');
   message(''); $('#empty').hidden = true; $('#wrap').hidden = false;
@@ -602,7 +1034,7 @@ function renderFull() {
   if (!base) throw new Error('No photo open');
   syncStrokes();
   const [w, h] = outputSize(state), out = canvas(w, h);
-  render(applied.length ? work : base, 1, state, out);
+  render(edited() ? work : base, 1, state, out);
   texKey = null;
   return out;
 }
@@ -626,32 +1058,80 @@ async function save() {
 }
 
 /* ---------- controls ---------- */
-for (const t of ['Filters', 'Adjust', 'Touch up', 'Makeup', 'Light', 'Crop']) {
-  const b = document.createElement('button'); b.role = 'tab'; b.textContent = t; b.setAttribute('aria-selected', t === tab);
-  b.onclick = () => { tab = t; for (const x of $$('#tabs button')) x.setAttribute('aria-selected', x === b); for (const s of $$('section')) s.hidden = s.dataset.tab !== t; $('#brush').hidden = true;
-    if (brushing()) { tool = t === 'Makeup' ? makeupTool : touchTool; $(`section[data-tab="${t}"]`).append($('#brushbox')); }
-    controls(); draw(); };
+const ICONS = {Filters:'<circle cx="9" cy="9" r="6"/><circle cx="15" cy="15" r="6"/>', Face:'<circle cx="12" cy="12" r="9"/><path d="M8 14c2 3 6 3 8 0M9 9.5h.01M15 9.5h.01"/>', Adjust:'<path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="2.5"/><circle cx="15" cy="17" r="2.5"/>', Crop:'<path d="M7 2v15h15M2 7h15v15"/>'};
+function openTab(t) {
+  tab = t; fix = null; placing = false; if (t === 'Adjust' && adjKey === 'glow') placing = true;
+  for (const x of $$('#tabs button')) { const on = x.textContent === t; x.setAttribute('aria-selected', on); x.tabIndex = on ? 0 : -1; }
+  for (const s of $$('section')) s.hidden = s.dataset.tab !== t;
+  $('#brush').hidden = true; controls(); draw();
+}
+for (const t of Object.keys(ICONS)) {
+  const b = document.createElement('button'); b.role = 'tab'; b.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[t]}</svg>${t}`; b.setAttribute('aria-selected', t === tab); b.tabIndex = t === tab ? 0 : -1;
+  b.onclick = () => openTab(t);
+  b.onkeydown = e => { const d = {ArrowLeft:-1, ArrowRight:1}[e.key]; if (!d) return; e.preventDefault(); const all = $$('#tabs button'), n = all[(all.indexOf(b) + d + all.length) % all.length]; n.focus(); n.click(); };
   $('#tabs').append(b);
 }
-for (const [key, label] of ADJUST) {
-  const min = key === 'sharpness' || key === 'vignette' ? 0 : -100;
-  $('#adjust').insertAdjacentHTML('beforeend', `<label><span>${label} <output></output></span><input type="range" data-key="${key}" min="${min}" max="100"></label>`);
+function slider(parent, id, label, min, max, attrs, step = 1, value = 0) {
+  $(parent).insertAdjacentHTML('beforeend', `<div class="slider" data-slider="${id}"><label for="${id}"><span>${label}</span> <output></output></label><div class="step"><button data-step="-1" aria-label="Less ${label.toLowerCase()}">−</button><input type="range" id="${id}" min="${min}" max="${max}" step="${step}" value="${value}" ${attrs}><button data-step="1" aria-label="More ${label.toLowerCase()}">+</button></div></div>`);
 }
+slider('#filterslider', 'fstrength', 'Filter strength', 0, 100, 'data-key="filterStrength"', 1, 100);
+for (const [key, label] of ADJUST) slider('#adjust', 'adj-' + key, label, key === 'sharpness' || key === 'vignette' ? 0 : -100, 100, `data-key="${key}"`);
+for (const [key, label, min, max] of [['warmth','Warmth',-100,100], ['size','Size',5,100], ['strength','Light strength',0,100], ['darken','Darken surroundings',0,100]]) slider('#glowsliders', 'glow-' + key, label, min, max, `data-light="${key}"`);
+slider('#straightenslider', 'straighten', 'Straighten', -15, 15, 'data-key="straighten"', .5);
+slider('#brushbox', 'size', 'Brush size', 3, 100, '', 1, 25);
+slider('#brushbox', 'strength', 'Strength', 10, 100, '', 1, 60);
+$('[data-slider=strength]').id = 'strengthrow';
+slider('#fixslider', 'fixsize', 'Brush size', 3, 100, '', 1, 15);
+for (const [key, label] of FACE_KEYS) {
+  slider('#facesliders', 'face-' + key, label, 0, 100, `data-facekey="${key}"`);
+  const b = document.createElement('button'); b.dataset.key = key; b.textContent = label;
+  b.onclick = () => { faceKey = key; controls(); };
+  $('#facekeys').append(b);
+}
+for (const [key, label] of [...ADJUST, ['glow', 'Glow']]) {
+  const b = document.createElement('button'); b.dataset.adj = key; b.textContent = label;
+  b.onclick = () => { adjKey = key; placing = key === 'glow'; controls(); draw(); };
+  $('#adjchips').append(b);
+}
+for (const [key, label] of [['warmth','Warmth'], ['size','Size'], ['strength','Strength'], ['darken','Darken']]) {
+  const b = document.createElement('button'); b.dataset.glow = key; b.textContent = label;
+  b.onclick = () => { glowKey = key; controls(); };
+  $('#glowchips').append(b);
+}
+for (const b of $$('.step button')) b.onclick = () => {
+  const i = b.parentNode.querySelector('input'), by = i.id === 'straighten' ? .5 : 5;
+  i.value = +i.value + by * b.dataset.step;
+  i.dispatchEvent(new Event('input')); i.dispatchEvent(new Event('change'));
+};
 for (const [look] of LOOKS) {
   const b = document.createElement('button'); b.dataset.look = look; b.append(canvas(120, 120), look);
   b.onclick = () => { if (!base) return; state.filter = look; commit(); draw(); };
   $('#looks').append(b);
 }
-for (const [id, label] of Object.entries(TOOLS)) {
+for (const [group, list] of [['#tools', TOOLS], ['#makeup', MAKEUP]]) for (const [id, label] of Object.entries(list)) {
   const b = document.createElement('button'); b.dataset.tool = id; b.textContent = label;
-  b.onclick = () => { tool = touchTool = id; controls(); };
-  $('#tools').append(b);
+  b.onclick = () => { tool = id; controls(); };
+  $(group).append(b);
 }
-for (const [id, label] of Object.entries(MAKEUP)) {
-  const b = document.createElement('button'); b.dataset.tool = id; b.textContent = label;
-  b.onclick = () => { tool = makeupTool = id; controls(); };
-  $('#makeup').append(b);
-}
+for (const b of $$('.tobrush')) b.onclick = () => { manual = true; fix = null; controls(); draw(); };
+$('#toauto').onclick = () => { manual = false; controls(); draw(); };
+$('#which').onclick = () => { sizeShown = !sizeShown; controls(); };
+$('#findfaces').onclick = findFaces;
+$('#cancelfind').onclick = () => { cancelFinding(); $('#findfaces').disabled = false; $('#findmsg').textContent = 'Stopped looking for faces.'; say('Stopped looking for faces.'); };
+$('#autofix').onclick = async () => { // show a message before the work starts
+  progress('Touching up…', 'Touching up.'); $('#cancelfind').hidden = true;
+  await new Promise(r => setTimeout(r, 30));
+  autoTouch(); progress(''); $('#cancelfind').hidden = false;
+};
+$('#fixarea').onclick = startFix;
+$('#fixadd').onclick = () => { fix = 'add'; controls(); };
+$('#fixerase').onclick = () => { fix = 'erase'; controls(); };
+$('#fixdone').onclick = () => { fix = null; controls(); draw(); $('#fixarea').focus(); };
+$('#placeglow').onclick = () => { placing = !placing; controls(); };
+$('#more').onclick = () => { const on = $('#menu').classList.toggle('open'); $('#more').setAttribute('aria-expanded', on); };
+addEventListener('click', e => { if (!e.target.closest('#menuwrap')) { $('#menu').classList.remove('open'); $('#more').setAttribute('aria-expanded', false); } });
+addEventListener('keydown', e => { if (e.key === 'Escape' && $('#menu').classList.contains('open')) { $('#menu').classList.remove('open'); $('#more').setAttribute('aria-expanded', false); $('#more').focus(); } });
+$('#showorig').onclick = () => { if (!base) return; comparing = !comparing; $('#showorig').setAttribute('aria-pressed', comparing); draw(); say(comparing ? 'Showing the original.' : 'Showing your edit.'); };
 function applyPreset(label) {
   const [, adj, filter, strength, light] = PRESETS.find(p => p[0] === label);
   const [x, y] = toImage(state, state.rect, .5, .38);
@@ -670,16 +1150,18 @@ for (const [r] of RATIOS) {
 }
 for (const i of $$('input[type=range]')) {
   i.addEventListener('input', () => {
-    i.parentNode.querySelector('output').textContent = i.value;
+    i.closest('.slider').querySelector('output').textContent = i.value;
+    if (i.id === 'size' || i.id === 'fixsize' || i.id === 'strength') return;
     if (!base) return;
-    if (i.dataset.key) setValue(i.dataset.key, i.value);
+    if (i.dataset.facekey) setFace(i.dataset.facekey, i.value);
+    else if (i.dataset.key) setValue(i.dataset.key, i.value);
     else if (i.dataset.light && state.light) state.light[i.dataset.light] = +i.value;
     else return;
     soon();
   });
-  i.addEventListener('change', () => { if (base && (i.dataset.key || i.dataset.light)) commit(); });
+  i.addEventListener('change', () => { if (base && (i.dataset.key || i.dataset.light || i.dataset.facekey)) commit(); });
 }
-$('#lighttoggle').onclick = () => { if (!base) return; state.light = state.light ? null : lightDefault(); commit(); draw(); };
+$('#lighttoggle').onclick = () => { if (!base) return; state.light = state.light ? null : lightDefault(); placing = !!state.light; commit(); draw(); };
 $('#rotl').onclick = () => { if (base) { rotate(-1); commit(); draw(); } };
 $('#rotr').onclick = () => { if (base) { rotate(1); commit(); draw(); } };
 $('#undo').onclick = undo; $('#redo').onclick = redo;
@@ -706,13 +1188,13 @@ addEventListener('keydown', e => {
 let cursor = null, stroke = null, lightDrag = false;
 const uvOf = e => { const r = view.getBoundingClientRect(); return [clamp((e.clientX - r.left) / r.width, 0, 1), clamp((e.clientY - r.top) / r.height, 0, 1)]; };
 // the brush keeps its size on screen, so zooming in gives finer work
-const brushSize = () => Math.max(4, $('#size').value / 100 * .12 * Math.max(base.width, base.height) / zoom);
+const brushSize = () => Math.max(4, $(fix ? '#fixsize' : '#size').value / 100 * .12 * Math.max(base.width, base.height) / zoom);
 function showBrush(uv) {
   const b = $('#brush'); b.hidden = !brushing() || panMode || !uv; if (b.hidden) return;
   const d = brushSize() * parseFloat(view.style.width) * zoomFor(state) / outputSize(state, viewRect())[0];
   Object.assign(b.style, {left:uv[0]*100+'%', top:uv[1]*100+'%', width:d+'px', height:d+'px'});
 }
-const newStroke = p => ({tool, size:brushSize(), strength:tool === 'spot' ? 100 : +$('#strength').value, ...(MAKEUP[tool] && {color:colours[tool]}), points:[p]});
+const newStroke = p => fix ? {fix:true, face:sel, key:faceKey, mode:fix, size:brushSize(), points:[p]} : ({tool, size:brushSize(), strength:tool === 'spot' ? 100 : +$('#strength').value, ...(MAKEUP[tool] && {color:colours[tool]}), points:[p]});
 function addStroke(s) {
   if (!base) return;
   if (!TOOLS[s.tool] && !MAKEUP[s.tool]) throw new Error('Unknown tool');
@@ -723,8 +1205,9 @@ function placeLight(uv) { const [x, y] = toImage(state, viewRect(), ...uv); stat
 view.addEventListener('pointerdown', e => {
   if (!base || comparing || e.button) return;
   const uv = uvOf(e);
+  if (tab === 'Face' && !brushing()) return pickFace(toImage(state, viewRect(), ...uv));
   if (brushing()) { view.setPointerCapture?.(e.pointerId); stroke = newStroke(toImage(state, viewRect(), ...uv)); showBrush(uv); }
-  else if (tab === 'Light') { view.setPointerCapture?.(e.pointerId); lightDrag = true; placeLight(uv); controls(); }
+  else if (lighting()) { view.setPointerCapture?.(e.pointerId); lightDrag = true; placeLight(uv); controls(); }
 });
 view.addEventListener('pointermove', e => {
   if (!base) return;
@@ -743,7 +1226,7 @@ function trail() { // light preview of the painted path while dragging
   x.beginPath(); x.moveTo(...a); x.lineTo(...b); x.stroke();
 }
 function endPointer(e) {
-  if (stroke) { const s = stroke; stroke = null; e.type === 'pointercancel' ? draw() : addStroke(s); }
+  if (stroke) { const s = stroke; stroke = null; e.type === 'pointercancel' ? draw() : s.fix ? addFix(s) : addStroke(s); }
   if (lightDrag) { lightDrag = false; commit(); draw(); }
 }
 view.addEventListener('pointerup', endPointer);
@@ -756,8 +1239,8 @@ view.addEventListener('keydown', e => {
   else if (brushing()) {
     cursor = cursor || [.5, .5];
     if (d) { e.preventDefault(); cursor = [clamp(cursor[0] + d[0]*step, 0, 1), clamp(cursor[1] + d[1]*step, 0, 1)]; reveal(cursor); showBrush(cursor); }
-    else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); showBrush(cursor); addStroke(newStroke(toImage(state, viewRect(), ...cursor))); }
-  } else if (tab === 'Light' && d) {
+    else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); showBrush(cursor); const s = newStroke(toImage(state, viewRect(), ...cursor)); s.fix ? addFix(s) : addStroke(s); say('Painted.'); }
+  } else if (lighting() && d) {
     e.preventDefault();
     const m = affine(state, viewRect()), L = state.light || lightDefault();
     state.light = {...L, x:L.x + (d[0]*m.a[0] + d[1]*m.b[0])*step, y:L.y + (d[0]*m.a[1] + d[1]*m.b[1])*step};
@@ -871,6 +1354,9 @@ controls();
 window.__editor = {
   loadBlob, addStroke, undo, redo, exportBlob, renderFull,
   getState: () => copy(state),
+  renderNow:draw, findFaces, autoTouch, addFix, hooks, blockedRequests,
+  getFaces: () => copy(faces), closeFinder: () => { finder?.close(); finder = null; },
+  faceMask: (i, k) => faceMask(i, k),
   getView: () => ({zoom, panX, panY}), zoomTo,
   setParam(key, value) { if (!base) return; setValue(key, value); commit(); draw(); }
 };
