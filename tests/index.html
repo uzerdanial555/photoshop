@@ -778,6 +778,30 @@ test('Load failure, Cancel and double-click messages are plain; brushes stay usa
   return out.join(' | ') + ' | Cancel worked';
 });
 
+test('Home screen message: shows, installs, remembers Not now, fits a phone, stays off the photo', async () => {
+  const card = D.getElementById('install'), menu = D.getElementById('installmenu'), KEY = 'photosbydan-install-later', old = localStorage.getItem(KEY); localStorage.removeItem(KEY);
+  let prompts = 0; const offer = outcome => { const e = new W.Event('beforeinstallprompt', {cancelable:true}); e.prompt = () => prompts++; e.userChoice = Promise.resolve({outcome}); W.dispatchEvent(e); return e; };
+  frame.style.width = '375px'; frame.style.height = '812px';
+  try {
+    await load(textured(480, 360), 'image/png', 'inst.png');
+    assert(offer('dismissed').defaultPrevented && card.hidden && !menu.hidden, 'message covered an open photo');
+    D.getElementById('more').click(); menu.click(); assert(!card.hidden, 'menu did not open it');
+    await sleep(100); const c = card.getBoundingClientRect(), v = view().getBoundingClientRect(); assert(c.right <= 375 && c.bottom <= v.top + 1, `message ${c.bottom} over photo ${v.top}`);
+    for (const b of card.querySelectorAll('button')) assert(b.getBoundingClientRect().height >= 44 && b.scrollWidth <= b.clientWidth + 1, 'button size');
+    D.getElementById('installgo').click(); await sleep(50); assert(prompts === 1 && card.hidden && +localStorage.getItem(KEY) > Date.now() + 29 * 864e5, 'dismissed prompt not remembered');
+    offer('accepted'); D.getElementById('installmenu').click(); D.getElementById('installno').click(); assert(card.hidden && +localStorage.getItem(KEY) > Date.now(), 'Not now ignored');
+    menu.click(); D.getElementById('installgo').click(); await sleep(50); W.dispatchEvent(new W.Event('appinstalled')); assert(prompts === 2 && card.hidden && menu.hidden, 'still asking after installing');
+    return 'shown from the menu, above the photo; asked once per tap; quiet for 30 days after Not now';
+  } finally { old === null ? localStorage.removeItem(KEY) : localStorage.setItem(KEY, old); frame.style.width = frame.style.height = ''; if (D.getElementById('menu').classList.contains('open')) D.getElementById('more').click(); }
+});
+test('App details: name, colours and icons are valid', async () => {
+  const m = await (await fetch('../manifest.webmanifest')).json(), out = [];
+  assert(m.display === 'standalone' && m.start_url === '/' && m.short_name.length <= 12, JSON.stringify(m));
+  for (const i of [...m.icons, {src:D.querySelector('link[rel=apple-touch-icon]').getAttribute('href'), sizes:'180x180'}]) {
+    const b = await createImageBitmap(await (await fetch('../' + i.src)).blob()); assert(b.width + 'x' + b.height === i.sizes, i.src); out.push(i.sizes);
+  }
+  return out.join(', ');
+});
 test('Phone flow at 375×812: open → Face → Find → Auto → Save, photo at least 448 px tall under the banner', async () => {
   frame.style.width = '375px'; frame.style.height = '812px';
   try {

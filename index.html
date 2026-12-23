@@ -3,8 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; connect-src 'self'; style-src 'unsafe-inline'; img-src blob: data:">
-<link rel="icon" href="data:,">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; connect-src 'self'; style-src 'unsafe-inline'; img-src 'self' blob: data:; manifest-src 'self'; worker-src 'self'">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/png" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<meta name="apple-mobile-web-app-title" content="PhotosbyDan">
+<meta name="theme-color" content="#FFD21F">
 <title>PhotosbyDan photo editor</title>
 <style>
 :root{--booth:#C6C9CB;--sheet:#F5F6F6;--ink:#1A1D20;--muted:#4A5156;--line:#5C646A;--marker:#FFD21F;--alert:#A3211B;
@@ -43,6 +47,9 @@ main{flex:1;min-height:0;display:flex}
 #cropbox i{position:absolute;width:44px;height:44px}
 #cropbox i::after{content:"";position:absolute;inset:14px;background:var(--marker);border:2px solid var(--ink);border-radius:50%}
 #empty{text-align:center;padding:20px}
+#install{flex:none;display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;margin:8px;padding:8px 10px;background:var(--sheet);border:2px solid var(--ink);border-radius:8px}
+#install>div:first-child{flex:1 1 210px}#install p{margin:0}
+#install .btns{display:flex;gap:6px;flex-wrap:wrap}
 #msg,#finding{position:absolute;left:8px;right:8px;top:8px;margin:auto;max-width:520px;padding:8px 12px;border-radius:8px;background:var(--sheet);border:2px solid var(--alert);color:var(--alert);z-index:5}
 #finding{display:flex;gap:8px;align-items:center;justify-content:space-between;border-color:var(--ink);color:var(--ink);z-index:4}
 aside{width:340px;display:flex;flex-direction:column;background:var(--sheet);border-left:1px solid var(--line);min-height:0}
@@ -124,6 +131,7 @@ input[type=range]{flex:1;min-width:0;height:44px;margin:0;accent-color:var(--ink
    <button id="reset" disabled>Reset all</button>
    <button id="showorig" aria-pressed="false" disabled>Show original</button>
    <select id="format" aria-label="Save format"><option value="image/jpeg">JPEG</option><option value="image/png">PNG</option></select>
+   <button id="installmenu" hidden>Add to home screen</button>
    <p id="keys" class="note">Keys: Ctrl or Cmd + Z undoes. + and − zoom, 0 fits. On the photo, arrows move the brush and Enter paints.</p>
   </div>
  </div>
@@ -135,6 +143,10 @@ input[type=range]{flex:1;min-width:0;height:44px;margin:0;accent-color:var(--ink
   <div id="msg" role="alert" hidden></div>
   <div id="finding" hidden><span id="findtext"></span><button id="cancelfind">Cancel</button></div>
   <div id="status" class="sr" role="status"></div>
+  <section id="install" aria-labelledby="installtitle" hidden>
+   <div><p id="installtitle"><strong>Add PhotosbyDan to your home screen</strong></p><p id="installhow" class="note"></p></div>
+   <div class="btns"><button id="installgo" class="primary">Add</button><button id="installno">Not now</button></div>
+  </section>
   <div id="viewport">
   <div id="empty"><p>Drop a photo here, or</p><button id="open2" class="primary">Open a photo</button><p>Your photo stays on this device.</p></div>
   <div id="wrap" hidden>
@@ -269,6 +281,8 @@ function canvas(w, h, readback) {
   if (readback !== undefined) c.getContext('2d', {willReadFrequently: readback});
   return c;
 }
+const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+const iOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || /Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1;
 function message(t) { $('#msg').textContent = t || ''; $('#msg').hidden = !t; if (t) { clearTimeout(message.t); message.t = setTimeout(() => $('#msg').hidden = true, 9000); } }
 
 /* ---------- faces: landmarks are kept in full-size image pixels, edits are parameters ---------- */
@@ -1030,7 +1044,7 @@ async function loadBlob(blob, fileName) {
   work = null; applied = []; appliedFace = ''; srcVersion++; texKey = null;
   state = fresh(); history = [JSON.stringify(state)]; hi = 0;
   name = (fileName || 'photo').replace(/\.[^.]+$/, '');
-  message(''); $('#empty').hidden = true; $('#wrap').hidden = false;
+  message(''); $('#install').hidden = true; $('#empty').hidden = true; $('#wrap').hidden = false;
   cursor = null; zoom = 1; panX = panY = 0; panMode = false; $('#zoombar').hidden = false; controls(); draw();
   return true;
 }
@@ -1049,14 +1063,24 @@ async function exportBlob(type = 'image/jpeg') {
   if (!blob) throw new Error('The browser could not create the file');
   return blob;
 }
+// An iPhone home screen app has no downloads list, so saving opens the share sheet (Save Image) instead.
+async function shareFile(blob, filename) {
+  const files = [new File([blob], filename, {type:blob.type})];
+  if (!navigator.canShare?.({files})) return false;
+  try { await navigator.share({files}); return true; } catch (e) { return e.name === 'AbortError'; }
+}
 async function save() {
   const type = $('#format').value;
   $('#save').disabled = true; $('#save').textContent = 'Saving…';
   await new Promise(r => setTimeout(r, 30));
   try {
-    const url = URL.createObjectURL(await exportBlob(type));
-    const a = document.createElement('a'); a.href = url; a.download = name + '-edited.' + (type === 'image/png' ? 'png' : 'jpg'); a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 60000);
+    const blob = await exportBlob(type), filename = name + '-edited.' + (type === 'image/png' ? 'png' : 'jpg');
+    if (!(iOS && standalone && await shareFile(blob, filename))) {
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a'); a.href = url; a.download = filename; a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+    }
+    offerInstall();
   } catch (e) { message('Saving failed: ' + e.message); }
   $('#save').disabled = false; $('#save').textContent = 'Save';
 }
@@ -1354,6 +1378,32 @@ new ResizeObserver(() => layout()).observe($('#viewport'));
 
 if (!gl) message("This browser can't run the editor (WebGL 2 is unavailable). Try a recent Safari or Chrome.");
 controls();
+
+// Home screen app: works offline, and invites people to add it (again after 30 days if they say not now).
+const LATER = 'photosbydan-install-later';
+let installEvent = null;
+function offerInstall(asked) {
+  const can = !standalone && (installEvent || iOS);
+  $('#installmenu').hidden = !can;
+  let later = 0; try { later = +localStorage.getItem(LATER) || 0; } catch {}
+  if (!can || !asked && Date.now() < later) { $('#install').hidden = true; return; }
+  $('#installhow').textContent = installEvent ? 'Opens full screen and works offline.' : 'In your browser, tap Share (it may be under •••), then Add to Home Screen.';
+  $('#installgo').hidden = !installEvent;
+  $('#installno').textContent = installEvent ? 'Not now' : 'Got it';
+  $('#install').hidden = false;
+}
+window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvent = e; offerInstall(); if (base) $('#install').hidden = true; });
+window.addEventListener('appinstalled', () => { installEvent = null; offerInstall(); say('PhotosbyDan was added.'); });
+$('#installgo').onclick = async () => {
+  const e = installEvent; installEvent = null; $('#install').hidden = true; if (!e) return;
+  e.prompt(); const {outcome} = await e.userChoice; if (outcome === 'dismissed') notNow();   // the browser allows one prompt per event
+  offerInstall();
+};
+function notNow() { try { localStorage.setItem(LATER, Date.now() + 30 * 864e5); } catch {} $('#install').hidden = true; }
+$('#installno').onclick = () => { notNow(); (base ? $('#save') : $('#open2')).focus(); };
+$('#installmenu').onclick = () => { $('#menu').classList.remove('open'); $('#more').setAttribute('aria-expanded', false); offerInstall(true); ($('#installgo').hidden ? $('#installno') : $('#installgo')).focus(); };
+offerInstall();
+if ('serviceWorker' in navigator && window.top === window && /^https?:$/.test(location.protocol)) navigator.serviceWorker.register('sw.js', {updateViaCache:'none'}).catch(() => {});
 
 window.__editor = {
   loadBlob, addStroke, undo, redo, exportBlob, renderFull,
