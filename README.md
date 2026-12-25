@@ -4,7 +4,7 @@ A simple photo editor that runs entirely in your browser. Photos are never uploa
 
 - 12 filters and 4 one-tap looks
 - Touch-ups: spots, skin, eyes, under-eyes, shine, teeth
-- Makeup: contour, blush, lips, brows
+- Makeup: contour, blush, lips, brows, eyeshadow, eyeliner, lashes
 - Face finding (up to 30 faces) with one-tap touch-up and per-face fixes; no reshaping
 - Glow effect, adjustments, crop, rotate, zoom
 - Undo, compare, and full-size JPEG or PNG export

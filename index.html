@@ -83,6 +83,7 @@ input[type=range]{flex:1;min-width:0;height:44px;margin:0;accent-color:var(--ink
 #looks{display:contents}
 .strip{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;padding:4px 3px 9px}
 #autofix{flex:1 0 100%}
+#facelook{padding:0 3px}
 .strip button{min-width:0;padding:4px 2px;font-size:.875rem;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px}
 #looks button{position:relative;background:none;border-color:transparent;justify-content:flex-start;padding-top:6px;gap:8px}
 #looks button[aria-pressed=true]{border:2px solid transparent;text-decoration:underline;text-underline-offset:3px}
@@ -188,7 +189,7 @@ input[type=range]{flex:1;min-width:0;height:44px;margin:0;accent-color:var(--ink
      <div id="facetools" hidden class="one">
       <div class="row"><button id="autofix" class="primary">Auto touch-up</button><span id="facechips" class="group" role="group" aria-label="Which face"></span></div>
       <div class="row" id="facekeys"><button id="fixarea">Fix area</button><button class="tobrush">Brushes</button></div>
-      <div id="faceswatches" class="swatches" role="group" aria-label="Colour"></div>
+      <div class="row" id="facelook"><span id="facestyles" class="group" role="group" aria-label="Style"></span><div id="faceswatches" class="swatches" role="group" aria-label="Colour"></div></div>
       <div id="facesliders"></div>
       <p class="note" id="teethnote" hidden>Teeth need an open mouth.</p>
      </div>
@@ -254,14 +255,19 @@ const LOOKS = [
 ];
 const TOOLS = {spot:'Spot removal', smooth:'Smooth skin', eyes:'Brighten eyes', undereye:'Soften under-eye', shine:'Reduce shine', teeth:'Whiten teeth'};
 const HINTS = {spot:'Tap a blemish. Make the brush a bit bigger than the spot.', smooth:'Paint over skin. Texture is kept.', eyes:'Paint over the eyes.', undereye:'Paint under the eyes.', shine:'Paint over shiny patches.', teeth:'Paint over teeth.'};
-const MAKEUP = {contour:'Contour', blush:'Blush', lips:'Lips', brows:'Brows'};
+const MAKEUP = {contour:'Contour', blush:'Blush', lips:'Lips', brows:'Brows', shadow:'Eyeshadow', liner:'Eyeliner'};
 const SHADES = {
  contour:[['Taupe','#8a6f63'],['Warm brown','#96664a'],['Deep','#6b4a3c']],
  blush:[['Rose','#d9566b'],['Peach','#e8805a'],['Pink','#e4619a'],['Berry','#a83a63'],['Coral','#e5604d']],
  lips:[['Rose','#b8485c'],['Red','#b3202c'],['Nude','#b06a5c'],['Coral','#d4553f'],['Berry','#8a2350'],['Plum','#6e2b4e']],
- brows:[['Soft brown','#7a5a46'],['Dark brown','#4a3428'],['Black','#2b2422'],['Auburn','#7c4230']]
+ brows:[['Soft brown','#7a5a46'],['Dark brown','#4a3428'],['Black','#2b2422'],['Auburn','#7c4230']],
+ shadow:[['Champagne','#ecd2b0'],['Rose','#c27a7a'],['Bronze','#96603a'],['Plum','#76465f'],['Smoky','#4f4a52']],
+ liner:[['Black','#17130f'],['Brown','#4a2f22'],['Navy','#1f2b4d'],['Plum','#4b2140']],
+ lashes:[['Black','#14110f'],['Brown','#3d281d']]
 };
-const MAKEUP_HINTS = {contour:'Shade under cheekbones, along the jaw or nose. Shading only.', blush:'Dab on the cheeks.', lips:'Paint over the lips. Zoom in for the edges.', brows:'Paint along the brows.'};
+// drawn makeup styles; the first is the default
+const STYLES = {liner:['Classic','Fine','Winged'], lashes:['Natural','Full']};
+const MAKEUP_HINTS = {contour:'Shade under cheekbones, along the jaw or nose. Shading only.', blush:'Dab on the cheeks.', lips:'Paint over the lips. Zoom in for the edges.', brows:'Paint along the brows.', shadow:'Paint over the eyelids.', liner:'Make the brush small and paint along the lashes. Zoom in first.'};
 // tone and light only: touch-ups, makeup and crop are never changed
 const PRESETS = [
  ['Golden', {warmth:25, highlights:-15, shadows:15, vignette:15}, 'Honey', 70, {warmth:70, size:60, strength:45, darken:10}],
@@ -295,15 +301,18 @@ const iOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || /Macintosh/.test(nav
 function message(t) { $('#msg').textContent = t || ''; $('#msg').hidden = !t; if (t) { clearTimeout(message.t); message.t = setTimeout(() => $('#msg').hidden = true, 9000); } }
 
 /* ---------- faces: landmarks are kept in full-size image pixels, edits are parameters ---------- */
-const FACE_KEYS = [['smooth','Smooth'],['eyes','Eyes'],['undereye','Under-eyes'],['shine','Shine'],['teeth','Teeth'],['lips','Lips'],['blush','Blush'],['brows','Brows']];
+const FACE_KEYS = [['smooth','Smooth'],['eyes','Eyes'],['undereye','Under-eyes'],['shine','Shine'],['teeth','Teeth'],['lips','Lips'],['blush','Blush'],['brows','Brows'],['shadow','Eyeshadow'],['liner','Eyeliner'],['lashes','Lashes']];
 const AUTO = {smooth:45, eyes:35, undereye:35, shine:60, teeth:40};
-const COLOURED = ['lips','blush','brows'];
+const COLOURED = ['lips','blush','brows','shadow','liner','lashes'];
+const OPAQUE = ['liner','lashes'], START = {shadow:60, liner:85, lashes:85};   // OPAQUE is painted on top of the rest
 const OVAL = [10,338,297,332,284,251,389,356,454,323,361,288,397,365,379,378,400,377,152,148,176,149,150,136,172,58,132,93,234,127,162,21,54,103,67,109];
 const LIPS = [61,146,91,181,84,17,314,405,321,375,291,409,270,269,267,0,37,39,40,185];
 const MOUTH = [78,95,88,178,87,14,317,402,318,324,308,415,310,311,312,13,82,81,80,191];
 const EYES = [[33,7,163,144,145,153,154,155,133,173,157,158,159,160,161,246], [362,382,381,380,374,373,390,249,263,466,388,387,386,385,384,398]];
 const BROWS = [[70,63,105,66,107,55,65,52,53,46], [336,296,334,293,300,276,283,282,295,285]];
 const LOWER_LIDS = [[33,7,163,144,145,153,154,155,133], [362,382,381,380,374,373,390,249,263]];
+const UPPER_LIDS = [[33,246,161,160,159,158,157,173,133], [263,466,388,387,386,385,384,398,362]];   // outer corner to inner
+const CREASES = [[130,247,30,29,27,28,56,190,243], [359,467,260,259,257,258,286,414,463]];
 const NOSTRILS = [[79,166,59,75,60,20,242], [309,392,289,305,290,250,462]];
 let faces = [], sel = 'all', faceKey = 'smooth', fix = null;
 const layers = new Map(), masks = new Map();
@@ -315,7 +324,38 @@ function faceInfo(f) {
   const down = [(P[152][0] - P[10][0]) / h, (P[152][1] - P[10][1]) / h];
   return {P, mid, down, centre:mid(OVAL), u:Math.max(4, Math.hypot(e[0][0] - e[1][0], e[0][1] - e[1][1]), h * .4), open:d(13, 14) > .1 * d(78, 308)};
 }
-function shapes(f, key) {
+function curve(pts, steps) { // smooth line through the points
+  const out = [], at = i => pts[clamp(i, 0, pts.length - 1)];
+  for (let i = 0; i < pts.length - 1; i++) for (let n = 0; n < steps; n++) {
+    const t = n / steps, [a, b, c, d] = [at(i - 1), at(i), at(i + 1), at(i + 2)];
+    out.push([0, 1].map(k => .5 * (2 * b[k] + (c[k] - a[k]) * t + (2 * a[k] - 5 * b[k] + 4 * c[k] - d[k]) * t * t + (3 * b[k] - a[k] - 3 * c[k] + d[k]) * t ** 3)));
+  }
+  return [...out, pts.at(-1)];
+}
+// Eyeliner and lashes are drawn along the upper lash line; the eye itself is never touched
+function lidLine(I, side) {
+  const line = curve(UPPER_LIDS[side].map(i => I.P[i]), 6), a = line[0], b = line.at(-1), l = Math.hypot(a[0] - b[0], a[1] - b[1]) || 1;
+  const up = [-I.down[0], -I.down[1]], out = [(a[0] - b[0]) / l, (a[1] - b[1]) / l];
+  return {line, move:(p, o, v) => [p[0] + (out[0] * o + up[0] * v) * I.u, p[1] + (out[1] * o + up[1] * v) * I.u]};
+}
+function linerShape(I, side, style) {
+  const {line:lid, move} = lidLine(I, side), line = lid.slice(0, Math.ceil(lid.length * .92)), W = style === 'Fine' ? .022 : .042, n = line.length - 1;   // stops before the inner corner
+  const top = line.map((p, i) => move(p, 0, W * (1 - .85 * i / n))), low = line.map(p => move(p, 0, -.004));
+  const tip = style === 'Winged' ? [move(line[0], .06, .035), move(line[0], .13, .09), move(line[0], .035, .068)] : [move(line[0], .02, .012)];
+  return [...low.reverse(), ...tip, ...top];
+}
+function lashShapes(I, side, style) {
+  const {line, move} = lidLine(I, side), full = style === 'Full', N = full ? 22 : 15, out = [];
+  for (let i = 0; i < N; i++) {
+    const t = .02 + .86 * i / (N - 1), root = line[Math.round(t * (line.length - 1))];
+    const len = (full ? .1 : .072) * (1 - .5 * t) * (i % 2 ? .86 : 1), lean = .95 - 1.25 * t, wide = full ? .0075 : .006;
+    const spine = [0, .25, .5, .75, 1].map(k => move(root, lean * len * k, len * (.45 * k + .55 * k * k)));
+    const half = k => wide * (1 - k * .85);
+    out.push([...spine.map((p, n) => move(p, half(n / 4), 0)), ...spine.map((p, n) => move(p, -half(n / 4), 0)).reverse()]);
+  }
+  return out;
+}
+function shapes(f, key, style) {
   const I = faceInfo(f), {P, u, down} = I, pick = ids => ids.map(i => P[i]);
   const ellipse = (c, rx, ry) => Array.from({length:24}, (_, i) => { const t = i / 24 * Math.PI * 2, x = Math.cos(t) * rx, y = Math.sin(t) * ry; return [c[0] + x * down[1] + y * down[0], c[1] - x * down[0] + y * down[1]]; });
   const cut = (list, grow) => list.map(poly => ({poly, grow:grow * u}));
@@ -325,7 +365,12 @@ function shapes(f, key) {
   else if (key === 'lips') { s.add = [pick(LIPS)]; if (I.open) s.cut = cut([pick(MOUTH)], 0); s.feather = .015 * u; }
   else if (key === 'brows') s.add = BROWS.map(pick), s.cut = cut(EYES.map(pick), .02), s.grow = .025 * u, s.feather = .025 * u;
   else if (key === 'blush') s.add = [ellipse(P[205], .27 * u, .2 * u), ellipse(P[425], .27 * u, .2 * u)], s.feather = .11 * u;
-  else if (key === 'undereye') {
+  else if (key === 'liner') s.add = [0, 1].map(n => linerShape(I, n, style)), s.feather = .004 * u, s.crisp = true;
+  else if (key === 'lashes') s.add = [0, 1].flatMap(n => lashShapes(I, n, style)), s.feather = .002 * u, s.crisp = true;
+  else if (key === 'shadow') {
+    s.add = UPPER_LIDS.map((ids, n) => [...ids.map(i => P[i]), ...[...CREASES[n]].reverse().map(i => [P[i][0] - down[0] * .035 * u, P[i][1] - down[1] * .035 * u])]);
+    s.cut = [...cut(EYES.map(pick), 0), ...cut(BROWS.map(pick), .02)]; s.feather = .03 * u;
+  } else if (key === 'undereye') {
     const move = (p, k) => [p[0] + down[0] * k * u, p[1] + down[1] * k * u];
     s.add = LOWER_LIDS.map(ids => [...ids.map(i => move(P[i], .07)), ...[...ids].reverse().map(i => move(P[i], .28))]);
     s.cut = cut(EYES.map(pick), .05); s.feather = .05 * u;
@@ -359,9 +404,9 @@ function raster(polys, x0, y0, w, h, r) {
 }
 const fixesOf = (i, key) => state.face[i]?.fix?.[key] || [];
 function faceMask(i, key) {
-  const fixes = fixesOf(i, key), id = i + '|' + key + '|' + JSON.stringify(fixes);
+  const fixes = fixesOf(i, key), style = styleOf(i, key), id = i + '|' + key + '|' + style + JSON.stringify(fixes);
   if (masks.has(id)) return masks.get(id);
-  const s = shapes(faces[i], key), r = Math.max(1, Math.round(s.feather));
+  const s = shapes(faces[i], key, style), r = Math.max(s.crisp ? 0 : 1, Math.round(s.feather));
   const xs = [], ys = [];
   for (const p of s.add) for (const [x, y] of p) { xs.push(x - s.grow - r * 2, x + s.grow + r * 2); ys.push(y - s.grow - r * 2, y + s.grow + r * 2); }
   for (const f of fixes) if (f.mode === 'add') for (const [x, y] of f.points) { xs.push(x - f.size / 2, x + f.size / 2); ys.push(y - f.size / 2, y + f.size / 2); }
@@ -386,13 +431,16 @@ function faceMask(i, key) {
   masks.set(id, out); return out;
 }
 const colourOf = (i, key) => state.face[i]?.c?.[key] || SHADES[key]?.[0][1];
+const styleOf = (i, key) => STYLES[key] ? state.face[i]?.s?.[key] || STYLES[key][0] : '';
 const valueOf = (i, key) => state.face[i]?.v?.[key] || 0;
+const rgbOf = hex => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16));
 // the effect at full strength is worked out once, so moving a slider only rescales it
 function faceLayer(i, key) {
-  const colour = COLOURED.includes(key) ? colourOf(i, key) : '', id = i + '|' + key + '|' + colour + JSON.stringify(fixesOf(i, key));
+  const colour = COLOURED.includes(key) ? colourOf(i, key) : '', id = i + '|' + key + '|' + colour + styleOf(i, key) + JSON.stringify(fixesOf(i, key));
   if (layers.has(id)) return layers.get(id);
   const m = faceMask(i, key); let out = null;
-  if (m) {
+  if (m && OPAQUE.includes(key)) out = {...m, paint:rgbOf(colour)};
+  else if (m) {
     const d = base.getContext('2d').getImageData(m.x0, m.y0, m.w, m.h).data, orig = d.slice();
     touch(d, m.w, m.h, m.mask, 1, key, colour, m.R);
     const delta = new Int16Array(m.w * m.h * 3);
@@ -403,7 +451,7 @@ function faceLayer(i, key) {
   layers.set(id, out); return out;
 }
 const activeFaceEdits = () => faces.flatMap((_, i) => FACE_KEYS.filter(([k]) => valueOf(i, k) > 0).map(([k]) => [i, k]));
-const faceSignature = () => { const a = activeFaceEdits().map(([i, k]) => [i, k, valueOf(i, k), COLOURED.includes(k) ? colourOf(i, k) : '', fixesOf(i, k)]); return a.length ? JSON.stringify(a) : ''; };
+const faceSignature = () => { const a = activeFaceEdits().map(([i, k]) => [i, k, valueOf(i, k), COLOURED.includes(k) ? colourOf(i, k) : '', styleOf(i, k), fixesOf(i, k)]); return a.length ? JSON.stringify(a) : ''; };
 function applyFaces(ctx) {
   const byFace = new Map();
   for (const [i, key] of activeFaceEdits()) { const L = faceLayer(i, key); if (L) byFace.set(i, [...byFace.get(i) || [], [L, valueOf(i, key) / 100]]); }
@@ -413,7 +461,8 @@ function applyFaces(ctx) {
     const id = ctx.getImageData(x0, y0, w, h), d = id.data;
     for (const [L, k] of list) for (let y = 0; y < L.h; y++) {
       let n = y * L.w, o = ((y + L.y0 - y0) * w + L.x0 - x0) * 4;
-      for (let x = 0; x < L.w; x++, n++, o += 4) if (L.mask[n]) { d[o] += L.delta[n * 3] * k; d[o + 1] += L.delta[n * 3 + 1] * k; d[o + 2] += L.delta[n * 3 + 2] * k; }
+      if (L.paint) for (let x = 0; x < L.w; x++, n++, o += 4) { const a = L.mask[n] * k * .94; if (a) for (let c = 0; c < 3; c++) d[o + c] += (L.paint[c] - d[o + c]) * a; }
+      else for (let x = 0; x < L.w; x++, n++, o += 4) if (L.mask[n]) { d[o] += L.delta[n * 3] * k; d[o + 1] += L.delta[n * 3 + 1] * k; d[o + 2] += L.delta[n * 3 + 2] * k; }
     }
     ctx.putImageData(id, x0, y0);
   }
@@ -594,9 +643,19 @@ function faceControls() {
   }
   $('#teethnote').hidden = open || faceKey !== 'teeth';
   swatches($('#faceswatches'), COLOURED.includes(faceKey) && !fix ? faceKey : null, ids.every(i => colourOf(i, faceKey) === colourOf(ids[0], faceKey)) ? colourOf(ids[0], faceKey) : null, hex => {
-    for (const i of chosen()) { editFace(i, 'c', faceKey, hex); if (!valueOf(i, faceKey)) editFace(i, 'v', faceKey, 50); }
+    for (const i of chosen()) { editFace(i, 'c', faceKey, hex); if (!valueOf(i, faceKey)) editFace(i, 'v', faceKey, START[faceKey] || 50); }
     commit(); draw();
   });
+  const styles = $('#facestyles'), list = STYLES[faceKey] || [];
+  if (styles.dataset.for !== faceKey) {
+    styles.dataset.for = faceKey; styles.textContent = '';
+    for (const name of list) {
+      const b = document.createElement('button'); b.dataset.style = b.textContent = name; styles.append(b);
+      b.onclick = () => { for (const i of chosen()) { editFace(i, 's', faceKey, name); if (!valueOf(i, faceKey)) editFace(i, 'v', faceKey, START[faceKey]); } commit(); draw(); };
+    }
+  }
+  for (const b of styles.children) b.setAttribute('aria-pressed', ids.every(i => styleOf(i, faceKey) === b.dataset.style && valueOf(i, faceKey) > 0));
+  $('#facelook').hidden = !COLOURED.includes(faceKey);
   if (fix) {
     $('#fixtitle').textContent = `Fixing ${FACE_KEYS.find(k => k[0] === faceKey)[1].toLowerCase()} on face ${sel + 1}.`;
     $('#fixadd').setAttribute('aria-pressed', fix === 'add'); $('#fixerase').setAttribute('aria-pressed', fix === 'erase');
@@ -821,13 +880,13 @@ function applyStroke(ctx, st) {
   const xs = st.points.map(p => p[0]), ys = st.points.map(p => p[1]);
   const x0 = clamp(Math.floor(Math.min(...xs) - R - pad), 0, W - 1), y0 = clamp(Math.floor(Math.min(...ys) - R - pad), 0, H - 1);
   const w = clamp(Math.ceil(Math.max(...xs) + R + pad), 1, W) - x0, h = clamp(Math.ceil(Math.max(...ys) + R + pad), 1, H) - y0;
-  const id = ctx.getImageData(x0, y0, w, h), mask = brushMask(st.points, R, x0, y0, w, h, {contour:.05, blush:0, lips:.55, brows:.3}[st.tool] ?? .4);
+  const id = ctx.getImageData(x0, y0, w, h), mask = brushMask(st.points, R, x0, y0, w, h, {contour:.05, blush:0, lips:.55, brows:.3, liner:.6, shadow:.1}[st.tool] ?? .4);
   touch(id.data, w, h, mask, st.strength / 100, st.tool, st.color, R);
   ctx.putImageData(id, x0, y0);
 }
 function touch(d, w, h, mask, k, tool, color, R) {
   const makeup = MAKEUP[tool] !== undefined, st = {tool, color};
-  const C = makeup ? [1, 3, 5].map(i => parseInt(st.color.slice(i, i + 2), 16)) : null;
+  const C = makeup ? rgbOf(st.color) : null;
   const CL = makeup ? .21 * C[0] + .72 * C[1] + .07 * C[2] : 0;
   let fine, broad, mean = 0;
   if (st.tool === 'smooth') {
@@ -857,6 +916,11 @@ function touch(d, w, h, mask, k, tool, color, R) {
     } else if (st.tool === 'brows') {
       const q = .55 + .45 * (1 - smooth(60, 190, L));   // existing hairs take more colour
       n = n.map((v, c) => v * (1 - .75 * q * (1 - C[c] / 255)));
+    } else if (st.tool === 'shadow') {           // powder: the shade itself, lit like the skin under it
+      const f = .5 + .5 * L / 170;
+      n = n.map((v, c) => v + (C[c] * f - v) * .6);
+    } else if (st.tool === 'liner') {
+      n = n.map((v, c) => v + (C[c] - v) * .94);
     } else if (st.tool === 'smooth') {
       for (let c = 0; c < 3; c++) {
         const band = fine[i*3+c] - broad[i*3+c];           // blotches: mid-size detail only

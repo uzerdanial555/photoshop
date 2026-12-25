@@ -359,7 +359,7 @@ test('Layout at 1200×800 and 375×812: no overflow, targets ≥ 44 px', async (
   return out.join('; ');
 });
 
-const MK = [['contour','#6b4a3c'], ['blush','#d9566b'], ['lips','#b3202c'], ['brows','#2b2422']];
+const MK = [['contour','#6b4a3c'], ['blush','#d9566b'], ['lips','#b3202c'], ['brows','#2b2422'], ['shadow','#c27a7a'], ['liner','#17130f']];
 const lum = (d, i) => .21 * d[i] + .72 * d[i+1] + .07 * d[i+2];
 // mean colour, and fine grain (neighbour difference), in a square
 function patch(im, cx, cy, r) {
@@ -379,10 +379,10 @@ test('Makeup brushes: colour, locality, texture kept', async () => {
     out.push(`${tool}: rgb change ${d.map(v => v.toFixed(0))}, grain kept ${(grain*100).toFixed(0)}%, ${loc.outside} outside`);
     assert(loc.inside > 1000 && loc.outside === 0, out.join('; '));
     assert(Math.max(...d.map(Math.abs)) > 8, 'colour not visible: ' + out.join('; '));
-    assert(grain > .6 && grain < 1.25, 'texture lost: ' + out.join('; '));
+    if (tool !== 'liner') assert(grain > .6 && grain < 1.25, 'texture lost: ' + out.join('; '));
     if (tool === 'contour') assert(brighter === 0 && d.every(v => v < 0), 'contour must only shade');
-    else if (tool !== 'brows') assert(red(a.rgb) > red(b.rgb) && red(want) > red(b.rgb), 'hue not towards shade: ' + out.join('; '));
-    else assert(d.every(v => v < -8), 'brows not darker');
+    else if (!['brows','liner'].includes(tool)) assert(red(a.rgb) > red(b.rgb) && red(want) > red(b.rgb), 'hue not towards shade: ' + out.join('; '));
+    else assert(d.every(v => v < -8), tool + ' not darker');
     E.undo();
   }
   return out.join('; ');
@@ -553,7 +553,7 @@ test('12 MP stays under 100 ms while zoomed', async () => {
 test('No control that moves, slims or resizes a face or body', async () => {
   const words = [...D.querySelectorAll('button, label, select, h2')].map(e => e.textContent + ' ' + (e.getAttribute('aria-label') || '')).join(' | ');
   assert(!/slim|reshape|liquif|warp|resize|enlarge|shrink|thin|plump|bigger|smaller|narrow/i.test(words), words);
-  const mk = [...D.querySelectorAll('#makeup button')].map(b => b.textContent).join(', '); assert(mk === 'Contour, Blush, Lips, Brows', mk);
+  const mk = [...D.querySelectorAll('#makeup button')].map(b => b.textContent).join(', '); assert(mk === 'Contour, Blush, Lips, Brows, Eyeshadow, Eyeliner', mk);
   return 'no reshaping control; makeup: ' + mk;
 });
 
@@ -662,9 +662,35 @@ test('Areas follow the face at any angle; skin leaves out eyes, brows, lips and 
     inside(await only('lips'), (x, y) => Math.abs(x) < 46 && y > 44 && y < 92, 'lips');
     inside(await only('brows'), (x, y) => Math.abs(Math.abs(x) - 41) < 42 && y > -58 && y < -22, 'brows');
     inside(await only('blush'), (x, y) => Math.abs(Math.abs(x) - 55) < 40 && y > -12 && y < 66, 'blush');
+    inside(await only('shadow'), (x, y) => Math.abs(Math.abs(x) - 39) < 36 && y > -52 && y < -4, 'shadow');
+    inside(await only('liner'), (x, y) => Math.abs(Math.abs(x) - 39) < 30 && y > -38 && y < -4, 'liner');
+    inside(await only('lashes'), (x, y) => Math.abs(Math.abs(x) - 39) < 38 && y > -46 && y < -4, 'lashes');
     out.push(angle + '°');
   }
-  return 'all 8 areas stay on their features at ' + out.join(', ');
+  return 'all 11 areas stay on their features at ' + out.join(', ');
+});
+
+test('Eye makeup: each style looks different, sits outside the eye, works on small faces, undoes in one step', async () => {
+  const out = [], key = k => D.querySelector(`#facekeys [data-key=${k}]`).click(), pickStyle = n => D.querySelector(`#facestyles [data-style=${n}]`).click();
+  await loadPeople(900, 900, [ONE]); const a = await exportPx();
+  for (const [k, names] of [['liner', ['Classic','Fine','Winged']], ['lashes', ['Natural','Full']]]) {
+    key(k); assert([...D.querySelectorAll('#facestyles button')].map(b => b.textContent).join() === names.join(), 'styles of ' + k);
+    assert(!D.querySelector('#facestyles [aria-pressed=true]'), 'style marked before it is used');
+    const seen = {};
+    for (const n of names) {
+      pickStyle(n); assert(E.getState().face[0].v[k] > 0 && D.querySelector(`#facestyles [data-style=${n}]`).getAttribute('aria-pressed') === 'true', n + ' not on');
+      const b = await exportPx(), p = changedUnits(a, b, ONE); seen[n] = p.length;
+      assert(near(p, -39, -14, 6) + near(p, 39, -14, 6) === 0, n + ' painted into the eye');
+      let lighter = 0; for (let i = 0; i < a.data.length; i += 4) if (lum(b.data, i) > lum(a.data, i) + 8) lighter++; assert(lighter === 0, n + ' lightened ' + lighter);
+      E.undo(); assert(changed(a, await exportPx()) === 0, n + ' undo'); out.push(`${n} ${p.length}`);
+    }
+    assert(k === 'liner' ? seen.Fine < seen.Classic && seen.Classic < seen.Winged : seen.Natural < seen.Full, JSON.stringify(seen));
+  }
+  key('lips'); assert(D.querySelectorAll('#facestyles button').length === 0 && !D.getElementById('facelook').hidden, 'styles shown for lips');
+  key('smooth'); assert(D.getElementById('facelook').hidden, 'colours shown for smooth');
+  const small = [[300,300,130], [700,300,130]]; assert((await loadPeople(1000, 600, small)).length === 2, 'small faces'); const s0 = await exportPx();
+  chip('all'); key('liner'); pickStyle('Classic'); const s1 = await exportPx(); assert(small.every(f => changedUnits(s0, s1, f).filter(p => Math.hypot(p[0]/100, p[1]/128) < 1).length > 40), 'liner missing on small faces');
+  return 'pixels changed: ' + out.join(', ') + '; 130 px faces ok';
 });
 
 test('Teeth only when the mouth is open', async () => {
@@ -680,7 +706,7 @@ test('Auto touch-up: every face, no makeup, one undo step', async () => {
   const a = await exportPx(); D.getElementById('autofix').click(); assert(/Touching up/.test(D.getElementById('findtext').textContent), 'no status'); await until(() => !D.getElementById('undo').disabled); const s = E.getState(), b = await exportPx();
   const per = list.map(f => changedUnits(a, b, f).filter(p => Math.hypot(p[0]/100, p[1]/128) < 1).length);
   assert(per.every(n => n > 500), 'a face was skipped ' + per);
-  assert(s.strokes.length === 0 && Object.values(s.face).every(x => !x.v.lips && !x.v.blush && !x.v.brows), 'makeup added');
+  assert(s.strokes.length === 0 && Object.values(s.face).every(x => !x.v.lips && !x.v.blush && !x.v.brows && !x.v.shadow && !x.v.liner && !x.v.lashes), 'makeup added');
   D.getElementById('undo').click(); assert(changed(a, await exportPx()) === 0 && D.getElementById('undo').disabled, 'not one step');
   D.getElementById('redo').click(); assert(changed(b, await exportPx()) === 0, 'redo');
   return `changed pixels per face ${per.join(', ')}; one undo restored all`;
@@ -703,7 +729,7 @@ test('All shows Mixed; one face changes only that face; colours and undo work', 
 test('Face edits: preview matches export, and stay put after rotate, straighten and crop', async () => {
   const list = [[900,1000,620], [2200,1050,560,{angle:15}]]; assert((await loadPeople(3200, 2200, list)).length === 2, 'faces');
   openTab('Filters'); const p0 = await pixels(view()), e0 = E.renderFull(), plain = await exportPx();
-  E.autoTouch(); for (const i of [0,1]) { chip(i); for (const k of ['lips','blush','brows']) setSlider('face-' + k, 80); }
+  E.autoTouch(); for (const i of [0,1]) { chip(i); for (const k of ['lips','blush','brows','shadow','liner','lashes']) setSlider('face-' + k, 80); }
   openTab('Filters'); const p1 = await pixels(view()), e1 = E.renderFull(), d0 = downTo(e0, p0.width, p0.height), d1 = downTo(e1, p0.width, p0.height);
   let worst = 0, moved = 0; for (let i = 0; i < p0.data.length; i++) { const a = p1.data[i] - p0.data[i], b = d1.data[i] - d0.data[i]; worst = Math.max(worst, Math.abs(a - b)); moved = Math.max(moved, Math.abs(a)); }
   assert(moved > 20 && worst <= 6, `effect ${moved}, gap ${worst}`);
@@ -742,7 +768,7 @@ test('Fix area: Add and Erase change the chosen area only, and are shown', async
 
 test('Face edits change colour only: nothing moves or changes size', async () => {
   const list = [ONE]; await loadPeople(900, 900, list); const before = E.getFaces()[0].pts;
-  E.autoTouch(); for (const k of ['lips','blush','brows']) setSlider('face-' + k, 100);
+  E.autoTouch(); for (const k of ['lips','blush','brows','shadow','liner','lashes']) setSlider('face-' + k, 100);
   const out = E.renderFull(), copy = mk(900, 900); copy.getContext('2d').drawImage(out, 0, 0);
   await load(copy, 'image/png', 'after.png'); const after = (await find())[0].pts;
   const moved = before.map((p, i) => Math.hypot(p[0] - after[i][0], p[1] - after[i][1]) / 440), mean = moved.reduce((a, b) => a + b) / moved.length;
@@ -832,7 +858,7 @@ test('Phone flow at 375×812: open → Face → Find → Auto → Save, photo at
 
 test('320 px, landscape phone and 200% zoom: no sideways scroll, nothing cut off, 44 px targets, visible focus', async () => {
   await loadPeople(1100, 800, [[300,400,240], [800,420,230]]); const out = [];
-  const states = [() => openTab('Filters'), () => { openTab('Face'); D.getElementById('toauto').click(); }, () => D.querySelector('#facekeys [data-key=lips]').click(), () => D.getElementById('fixarea').click(), () => { D.getElementById('fixdone').click(); tabTo('Makeup'); D.querySelector('#makeup [data-tool=lips]').click(); }, () => tabTo('Adjust'), () => tabTo('Light'), () => openTab('Crop')];
+  const states = [() => openTab('Filters'), () => { openTab('Face'); D.getElementById('toauto').click(); }, () => D.querySelector('#facekeys [data-key=lips]').click(), () => D.querySelector('#facekeys [data-key=liner]').click(), () => D.getElementById('fixarea').click(), () => { D.getElementById('fixdone').click(); tabTo('Makeup'); D.querySelector('#makeup [data-tool=lips]').click(); }, () => tabTo('Adjust'), () => tabTo('Light'), () => openTab('Crop')];
   try {
     for (const [w, h, label] of [[320,700,'320 wide'], [812,375,'landscape'], [600,400,'200% of 1200×800'], [375,812,'phone'], [1200,800,'computer']]) {
       frame.style.width = w + 'px'; frame.style.height = h + 'px'; await sleep(200);
